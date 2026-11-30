@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.0.2](https://github.com/jmetzz/zweig/compare/v1.0.1...v1.0.2) (2026-11-30)
+
+
+### Bug Fixes
+
+* **prune:** exit non-zero when prune trees keeps an unmerged branch ([638d662](https://github.com/jmetzz/zweig/commit/638d6621f9e4696ce46adc102fc66c6f07ee2e48)), closes [#52](https://github.com/jmetzz/zweig/issues/52)
+* **remove:** don't print a ✅ banner when remove merged had failures ([090f2aa](https://github.com/jmetzz/zweig/commit/090f2aa61c9e9a574abe293f9ed5c05a01c3afe6)), closes [#53](https://github.com/jmetzz/zweig/issues/53)
+* **remove:** don't prompt in `remove merged` when nothing is merged ([408bcb2](https://github.com/jmetzz/zweig/commit/408bcb2449790741928576ad273ed2d555d89e39)), closes [#41](https://github.com/jmetzz/zweig/issues/41)
+
 ## [1.0.1](https://github.com/jmetzz/zweig/compare/v1.0.0...v1.0.1) (2026-11-03)
 
 
