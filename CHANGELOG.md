@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.3](https://github.com/jmetzz/zweig/compare/v1.0.2...v1.0.3) (2026-12-09)
+
+
+### Bug Fixes
+
+* **create:** don't make new branches track the default branch ([6a5c8a4](https://github.com/jmetzz/zweig/commit/6a5c8a408c3c0c9794efc69b14d8795eab534a12))
+
 ## [1.0.2](https://github.com/jmetzz/zweig/compare/v1.0.1...v1.0.2) (2026-11-30)
 
 
