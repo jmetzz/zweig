@@ -651,6 +651,17 @@ make_repo_with_origin() {
     git push -q -u origin main
 }
 
+@test "zg create starts from origin/main without tracking it; the first push tracks origin/<name>" {
+    make_repo_with_origin
+    run "$ZG" create foo
+    [ "$status" -eq 0 ]
+    [ "$(git rev-parse foo)" = "$(git rev-parse origin/main)" ]
+    run git rev-parse --abbrev-ref --symbolic-full-name 'foo@{upstream}'
+    [ "$status" -ne 0 ]
+    git -C "$REPO/.worktrees/foo" -c push.autoSetupRemote=true push -q
+    [ "$(git rev-parse --abbrev-ref --symbolic-full-name 'foo@{upstream}')" = "origin/foo" ]
+}
+
 @test "zg status reports the main checkout, outside and zg-created worktrees by branch" {
     make_repo_with_origin
     git worktree add -q -b ext "$TEST_ROOT/outside"

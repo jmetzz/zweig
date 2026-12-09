@@ -89,9 +89,11 @@ zg_core_create() {
     base=""  # use current HEAD implicitly
   fi
 
-  # Create worktree and new branch from decided base
+  # Create worktree and new branch from decided base. --no-track: starting from
+  # origin/<default> would otherwise make the new branch track it; the first
+  # push (`git push -u`, or push.autoSetupRemote) tracks origin/<wtree> instead.
   if [[ -n "$base" ]]; then
-    if git worktree add "$ZWEIG_WORKTREE_DIR/$wtree" -b "$wtree" "$base"; then
+    if git worktree add --no-track "$ZWEIG_WORKTREE_DIR/$wtree" -b "$wtree" "$base"; then
       zg_helpers_seed_worktree "$ZWEIG_WORKTREE_DIR/$wtree" "$root_dir"
       echo "🌱 Created new branch + worktree: $wtree (from $base)"
       return 0
