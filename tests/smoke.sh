@@ -10,7 +10,7 @@ if ! output="$(zg version 2>&1)"; then
   echo "❌ zg version failed"
   exit 1
 fi
-echo "$output" | grep -q "Zweig CLI" || {
+[[ "$output" == *"Zweig CLI"* ]] || {
   echo "❌ version output invalid: $output"
   exit 1
 }
@@ -42,7 +42,7 @@ TMPDIR="$(mktemp -d)"; trap 'rm -rf "$TMPDIR"' EXIT
   zg create feature-x
   test -d "$ZWEIG_WORKTREE_DIR/feature-x" || { echo "❌ worktree not created"; exit 1; }
 
-  # Verify it's listed
-  zg list | grep -q "$ZWEIG_WORKTREE_DIR/feature-x" || { echo "❌ worktree not listed"; exit 1; }
+  # Verify it's listed (by name: paths are only shown with -d)
+  [[ "$(zg list)" == *"feature-x"* ]] || { echo "❌ worktree not listed"; exit 1; }
   echo "✅ create/list without origin OK"
 )

@@ -4,9 +4,8 @@
 # Requires: bash 4.3+ (namerefs: zg_helpers_split_worktree_line,
 # zg_helpers_load_worktrees, zg_helpers_load_report_worktrees,
 # zg_helpers_report_mark). zg_helpers_load_report_worktrees also calls
-# zg__control_root from loader.sh (rc 1: not in a work tree; rc 2: root unknown;
-# the dispatcher has already refused rc 2 unless ZWEIG_WORKTREE_DIR is set), and
-# zg_helpers_add_worktree reads _zg_wt_dir_default, which loader.sh sets.
+# zg__dot_git_target from loader.sh, and zg_helpers_add_worktree reads
+# _zg_wt_dir_default, which loader.sh sets.
 
 set -u
 
@@ -234,18 +233,24 @@ zg_helpers_load_report_worktrees() {
     # Every local is prefixed: an unprefixed one (say "dirs") would shadow the
     # caller's variable of that name, which the namerefs above point at.
     local _zg_rep_branches _zg_rep_dirs _zg_rep_heads _zg_rep_i _zg_rep_line
-    local _zg_rep_name _zg_rep_main _zg_rep_top _zg_rep_sorted="" _zg_rep_rc=0
+    local _zg_rep_name _zg_rep_common _zg_rep_main=-1 _zg_rep_top _zg_rep_sorted="" _zg_rep_rc=0
     _zg_names=() _zg_rdirs=() _zg_rheads=() _zg_current=-1
     zg_helpers_load_worktrees _zg_rep_branches _zg_rep_dirs _zg_rep_heads --all || _zg_rep_rc=$?
     [[ $_zg_rep_rc -ne 1 ]] || return 1
 
     # 1/3 The main checkout leads, unsorted. With --all it is the first row,
     # unless the main entry is a bare repo (never listed) or its directory is
-    # missing (skipped): then row 0 is just the first linked worktree, so it
-    # only counts if it is the control root.
-    _zg_rep_main=""
-    if ((${#_zg_rep_dirs[@]} > 0)) && _zg_rep_main="$(zg__control_root)"; then
-        _zg_rep_main="$(cd "$_zg_rep_main" 2>/dev/null && pwd -P)" || _zg_rep_main=""
+    # missing (skipped): then row 0 is just the first linked worktree. Only the
+    # main checkout's .git leads to the repo's git dir itself (a linked one's
+    # leads to <git dir>/worktrees/<id>), which holds wherever zg is run from,
+    # also inside .git.
+    if ((${#_zg_rep_dirs[@]} > 0)) && _zg_rep_common="$(git rev-parse --git-common-dir 2>/dev/null)"; then
+        # A relative path is relative to the current (physical) directory.
+        [[ "$_zg_rep_common" == /* ]] || _zg_rep_common="$(pwd -P)/$_zg_rep_common"
+        _zg_rep_common="$(cd "$_zg_rep_common" 2>/dev/null && pwd -P)" || _zg_rep_common=""
+        if [[ -n "$_zg_rep_common" && "$(zg__dot_git_target "${_zg_rep_dirs[0]}")" == "$_zg_rep_common" ]]; then
+            _zg_rep_main=0
+        fi
     fi
 
     # 2/3 Sort the rest as "<name>\t<head>\t<dir>": none of the three can hold
@@ -253,8 +258,7 @@ zg_helpers_load_report_worktrees() {
     for ((_zg_rep_i = 0; _zg_rep_i < ${#_zg_rep_dirs[@]}; _zg_rep_i++)); do
         _zg_rep_name="$(zg_helpers_worktree_report_name "${_zg_rep_branches[_zg_rep_i]}" \
             "${_zg_rep_dirs[_zg_rep_i]}" "${_zg_rep_heads[_zg_rep_i]}")"
-        if ((_zg_rep_i == 0)) && [[ -n "$_zg_rep_main" \
-            && "$(cd "${_zg_rep_dirs[0]}" 2>/dev/null && pwd -P)" == "$_zg_rep_main" ]]; then
+        if ((_zg_rep_i == _zg_rep_main)); then
             _zg_names+=("$_zg_rep_name") _zg_rdirs+=("${_zg_rep_dirs[0]}") _zg_rheads+=("${_zg_rep_heads[0]}")
         else
             _zg_rep_sorted+="$_zg_rep_name"$'\t'"${_zg_rep_heads[_zg_rep_i]}"$'\t'"${_zg_rep_dirs[_zg_rep_i]}"$'\n'
