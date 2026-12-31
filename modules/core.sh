@@ -288,10 +288,11 @@ zg_core_remove() {
 # Usage: zg_core__merged_candidate <branch> <dir> <base>
 # The one place for the eligibility rules: the list shown before the prompt and
 # the sweep both call it. Returns 0 if the worktree can be removed, 1 if it is to
-# be skipped, 2 if its name resolves to another worktree (counts as a failure).
+# be skipped, 2 if finalize would refuse it or hit another worktree (counts as a
+# failure).
 # Prints why not, except for a branch that just isn't merged.
 zg_core__merged_candidate() {
-    local branch="$1" dir="$2" base="$3" sm_status target target_real="" dir_real
+    local branch="$1" dir="$2" base="$3" sm_status git_dir target target_real="" dir_real
 
     # A detached worktree has no branch to test for being merged.
     if [[ -z "$branch" ]]; then
@@ -322,6 +323,17 @@ zg_core__merged_candidate() {
     if printf '%s' "$sm_status" | grep -qv '^-'; then
         echo "⏭️  Skipping $branch: it has an initialized submodule, which removing would discard with any unpushed commits or stashes ($dir). If that's fine: zg remove $branch --force"
         return 1
+    fi
+    # finalize refuses the worktree the user is in, and git a locked one, even
+    # with --force.
+    if zg_helpers_inside_dir "$dir"; then
+        echo "❌ Not finalizing $branch: you are inside its worktree ($dir). Switch away first." >&2
+        return 2
+    fi
+    git_dir="$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)" || git_dir=""
+    if [[ -n "$git_dir" && -e "$git_dir/locked" ]]; then
+        echo "❌ Not finalizing $branch: its worktree is locked. To allow it: git worktree unlock \"$dir\"" >&2
+        return 2
     fi
     # finalize resolves by name, and a directory named after the branch wins
     # (ADR 0001). If that is a different worktree, finalizing would force-remove

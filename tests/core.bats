@@ -2220,6 +2220,26 @@ STUB
     [ -d "$TEST_ROOT/zz/done" ]
 }
 
+# finalize refuses both of these, so they must not be offered for removal.
+@test "zg remove merged does not list the current or a locked worktree, and fails for them" {
+    make_repo_with_origin
+    local name
+    for name in done here locked; do
+        git worktree add -q -b "$name" "$TEST_ROOT/elsewhere/$name"
+    done
+    git worktree lock "$TEST_ROOT/elsewhere/locked"
+    cd "$TEST_ROOT/elsewhere/here"
+    run --separate-stderr bash -c 'echo y | "$1" remove merged' _ "$ZG"
+    [ "$status" -eq 1 ]
+    [ "$(grep -E '^  [^ ]' <<<"$output")" = "  done" ]
+    [[ "$stderr" == *"Not finalizing here: you are inside its worktree"* ]]
+    [[ "$stderr" == *"Not finalizing locked: its worktree is locked"* ]]
+    [[ "$stderr" == *"removed: 1, skipped: 0, failed: 2"* ]]
+    [ ! -e "$TEST_ROOT/elsewhere/done" ]
+    [ -d "$TEST_ROOT/elsewhere/here" ]
+    [ -d "$TEST_ROOT/elsewhere/locked" ]
+}
+
 @test "zg remove merged does not prompt when the only merged worktree is protected" {
     make_repo_with_origin
     git worktree add -q -b done "$TEST_ROOT/elsewhere/done"
