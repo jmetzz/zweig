@@ -373,7 +373,7 @@ zg_core_remove_merged() {
                 failed=$((failed + 1)); continue
             fi
             echo "🔥 $branch is merged into $base. Finalizing..."
-            if zg_core_finalize "$branch" --force; then
+            if zg_core__finalize fetched "$branch" --force; then
                 removed=$((removed + 1))
             else
                 # Relies on git's and finalize's messages having been printed above.
@@ -439,6 +439,14 @@ zg_core_rebuild() {
 
 # --- Finalize branch after merge ---
 zg_core_finalize() {
+  zg_core__finalize fetch "$@"
+}
+
+# Internal (not a command): finalize for callers that may have fetched already.
+# Usage: zg_core__finalize <fetch|fetched> <branch> [--force]
+# "fetched" skips the fetch, so a bulk sweep fetches origin once, not per branch.
+zg_core__finalize() {
+  local fetch_mode="$1"; shift
   local target="${1:-}"
   local force="false"
 
@@ -510,7 +518,7 @@ zg_core_finalize() {
 
   # Fresh remote info, only when a branch will be deleted. Done before the
   # worktree is removed so a failed fetch changes nothing.
-  if [[ "$delete_branch" == "true" ]]; then
+  if [[ "$delete_branch" == "true" && "$fetch_mode" != "fetched" ]]; then
     zg_helpers_fetch_origin || return 1
   fi
 

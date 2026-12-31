@@ -1175,6 +1175,21 @@ make_repo_with_origin() {
     [ "$status" -ne 0 ]
 }
 
+# #47: finalize's own fetch is skipped, since remove merged has just fetched.
+@test "zg remove merged fetches origin once, however many branches it finalizes" {
+    make_repo_with_origin
+    git worktree add -q -b done "$TEST_ROOT/elsewhere/done"
+    git worktree add -q -b also-done "$TEST_ROOT/elsewhere/also-done"
+    # Log every connection to origin: fetch runs this instead of git-upload-pack.
+    printf '#!/bin/sh\necho fetch >> "%s"\nexec git-upload-pack "$@"\n' "$TEST_ROOT/fetches" > "$TEST_ROOT/upload-pack"
+    chmod +x "$TEST_ROOT/upload-pack"
+    git config remote.origin.uploadpack "$TEST_ROOT/upload-pack"
+    run "$ZG" remove merged --force
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"removed: 2"* ]]
+    [ "$(grep -c fetch "$TEST_ROOT/fetches")" -eq 1 ]
+}
+
 @test "zg remove merged checks the branch checked out, not the directory name" {
     make_repo_with_origin
     git worktree add -q -b feature/foo "$REPO/.zweig/worktrees/feature__foo"
