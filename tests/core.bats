@@ -1705,7 +1705,7 @@ col_of() { local prefix="${1%%"$2"*}"; echo "${#prefix}"; }
     [ "$output" = "$(printf '%s\n' "  alpha" "* zeta")" ]
 }
 
-@test "zg list marks no row when run outside any work tree" {
+@test "zg list marks no row when run from a bare repository" {
     make_repo
     git worktree add -q -b ext "$TEST_ROOT/elsewhere/ext"
     git clone -q --bare "$REPO" "$TEST_ROOT/bare.git"
@@ -1714,15 +1714,6 @@ col_of() { local prefix="${1%%"$2"*}"; echo "${#prefix}"; }
     run "$ZG" list
     [ "$status" -eq 0 ]
     [ "$output" = "  ext" ]
-    # Inside a normal repo's git dir: also no work tree. Row order isn't checked:
-    # with no control root to match, the main checkout is sorted like the rest.
-    cd "$REPO/.git"
-    run "$ZG" list
-    [ "$status" -eq 0 ]
-    [ "${#lines[@]}" -eq 2 ]
-    [[ "$output" == *"  main"* ]]
-    [[ "$output" == *"  ext"* ]]
-    [[ "$output" != *"*"* ]]
 }
 
 @test "zg list and list -d warn about a missing directory and keep the other rows" {
@@ -1858,22 +1849,17 @@ make_repo_with_history_hole() {
 }
 
 # A bare repo's own directory has no work tree, so zg can't resolve a control root there.
-@test "zg create, switch and select from a bare repository fail cleanly and create nothing" {
+@test "zg switch and select from a bare repository fail cleanly and create nothing" {
     make_repo
     git clone -q --bare "$REPO" "$TEST_ROOT/bare.git"
     stub_fzf
     cd "$TEST_ROOT/bare.git"
-    run "$ZG" create foo
-    [ "$status" -ne 0 ]
-    [[ "$output" == *"must be run in a work tree"* ]]
-    [[ "$output" != *"Created"* ]]
     run "$ZG" switch foo
     [ "$status" -eq 1 ]
     [[ "$output" == *"Worktree or branch 'foo' not found."* ]]
     run "$ZG" select
     [ "$status" -eq 1 ]
     [[ "$output" == *"No worktrees found"* ]]
-    [ -z "$(git branch --list foo)" ]
     [ ! -e "$HOME/.worktrees" ]
     [ ! -e "$TEST_ROOT/.worktrees" ]
     [ ! -e "$TEST_ROOT/bare.git/.worktrees" ]
@@ -3383,4 +3369,69 @@ STUB
     run "$ZG" rebuild foo --force
     [ "$status" -eq 0 ]
     [ "$(cat "$("$ZG" path foo)/.env")" = "env" ]
+}
+
+# In a bare repo's own directory, or inside .git, there is no work tree and so no
+# root to put worktrees under or seed them from.
+make_bare_repo_with_worktree() {
+    make_repo
+    git branch ext
+    git clone -q --bare "$REPO" "$TEST_ROOT/bare.git"
+    cd "$TEST_ROOT/bare.git"
+    git worktree add -q "$TEST_ROOT/elsewhere/ext" ext
+}
+
+@test "zg create, create from, from-pr and migrate refuse outside a work tree and create nothing" {
+    make_bare_repo_with_worktree
+    git branch spare
+    stub_gh
+    export GH_HEAD=spare
+    local where args
+    for where in "$TEST_ROOT/bare.git" "$REPO/.git"; do
+        cd "$where"
+        for args in "create foo" "create from spare" "create from-pr 42" "migrate"; do
+            # shellcheck disable=SC2086
+            run --separate-stderr "$ZG" $args
+            [ "$status" -eq 1 ]
+            [ -z "$output" ]
+            [[ "$stderr" == "❌ 'zg ${args%% *}' must be run in a work tree"* ]]
+            [[ "$stderr" != *"fatal:"* ]]
+        done
+        [ -z "$(git branch --list foo)" ]
+        [ ! -e "$HOME/.worktrees" ]
+    done
+}
+
+@test "zg rebuild refuses outside a work tree and keeps the worktree, even with --force" {
+    make_bare_repo_with_worktree
+    touch "$TEST_ROOT/elsewhere/ext/untracked"
+    run --separate-stderr "$ZG" rebuild ext --force
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == "❌ 'zg rebuild' must be run in a work tree"* ]]
+    [ -e "$TEST_ROOT/elsewhere/ext/untracked" ]
+}
+
+@test "zg migrate works from a bare repository when ZWEIG_WORKTREE_DIR is set" {
+    make_bare_repo_with_worktree
+    git branch spare
+    export ZWEIG_WORKTREE_DIR="$TEST_ROOT/custom"
+    run "$ZG" migrate
+    [ "$status" -eq 0 ]
+    [ "$(git -C "$TEST_ROOT/custom/spare" branch --show-current)" = "spare" ]
+}
+
+@test "zg list and status put the main checkout first, unmarked, when run inside .git" {
+    make_repo_with_origin
+    git worktree add -q -b alpha "$TEST_ROOT/elsewhere/alpha"
+    local where
+    for where in "$REPO/.git" "$REPO/.git/refs"; do
+        cd "$where"
+        run "$ZG" list
+        [ "$status" -eq 0 ]
+        [ "$output" = "$(printf '%s\n' "  main" "  alpha")" ]
+        run "$ZG" status
+        [ "$status" -eq 0 ]
+        [[ "${lines[1]}" == "  main "* ]]
+        [[ "${lines[2]}" == "  alpha "* ]]
+    done
 }

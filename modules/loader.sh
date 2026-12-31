@@ -192,9 +192,19 @@ zg() {
     *) if ! zg_helpers_inside_git_repo; then
          echo "❌ Not inside a Git repository"; return 1
        fi
+       # Commands that add worktrees need a work tree: without one there is no
+       # root to put them under or seed them from. Refused here, before rebuild
+       # could remove a worktree it can't re-add. migrate doesn't seed, so an
+       # explicit ZWEIG_WORKTREE_DIR is enough for it.
+       if ((_zg_root_rc == ZG_ROOT_NOT_IN_TREE)); then
+         case "$cmd:$_zg_wt_dir_explicit" in
+           create:*|rebuild:*|migrate:0)
+             echo "❌ 'zg $cmd' must be run in a work tree, not in a bare repository or inside .git." >&2
+             return 1 ;;
+         esac
+       fi
        # Refuse rather than put worktrees in a wrong place. Not needed with an
-       # explicit ZWEIG_WORKTREE_DIR. ZG_ROOT_NOT_IN_TREE (e.g. inside a bare
-       # repo's git dir) isn't refused here; each command handles it, or fails.
+       # explicit ZWEIG_WORKTREE_DIR.
        if ((! _zg_wt_dir_explicit)); then
          if ((_zg_root_rc == ZG_ROOT_UNKNOWN)); then
            echo "❌ Cannot determine the repository root." >&2
