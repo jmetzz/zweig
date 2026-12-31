@@ -1714,7 +1714,8 @@ col_of() { local prefix="${1%%"$2"*}"; echo "${#prefix}"; }
     run "$ZG" list
     [ "$status" -eq 0 ]
     [ "$output" = "  ext" ]
-    # Inside a normal repo's git dir: also no work tree.
+    # Inside a normal repo's git dir: also no work tree. Row order isn't checked:
+    # with no control root to match, the main checkout is sorted like the rest.
     cd "$REPO/.git"
     run "$ZG" list
     [ "$status" -eq 0 ]
@@ -1792,16 +1793,18 @@ col_of() { local prefix="${1%%"$2"*}"; echo "${#prefix}"; }
 
 # Deletes the commit object below a branch's tip. git can't count commits whose
 # history has that hole, but tolerates it on the side being excluded, so only
-# one of ahead/behind fails. origin/main is set by hand, with no origin remote,
-# so status doesn't fetch (which could restore the object or fail).
+# one of ahead/behind fails. Callers set origin/main by hand: there is no origin
+# remote, so status doesn't fetch (which could restore the object or fail).
 make_repo_with_history_hole() {
     make_repo
     git worktree add -q -b holed "$TEST_ROOT/holed"
     git -C "$TEST_ROOT/holed" commit -q --allow-empty -m "feat: lost"
     git -C "$TEST_ROOT/holed" commit -q --allow-empty -m "feat: tip"
-    local lost
+    local lost object
     lost="$(git rev-parse holed~1)"
-    rm -f "$REPO/.git/objects/${lost:0:2}/${lost:2}"
+    object="$REPO/.git/objects/${lost:0:2}/${lost:2}"
+    [ -f "$object" ]
+    rm -f "$object"   # -f: objects are read-only, and a plain rm would ask
 }
 
 @test "zg status shows ? only for ahead when just the worktree's own history can't be read" {
@@ -1854,7 +1857,7 @@ make_repo_with_history_hole() {
     done
 }
 
-# A bare repo's own directory has no work tree, so no control root either.
+# A bare repo's own directory has no work tree, so zg can't resolve a control root there.
 @test "zg create, switch and select from a bare repository fail cleanly and create nothing" {
     make_repo
     git clone -q --bare "$REPO" "$TEST_ROOT/bare.git"
@@ -2313,22 +2316,15 @@ STUB
     git show-ref --verify --quiet refs/heads/ext-branch
 }
 
+# Several candidates, and "y" after the "n", so a decline that only skipped the
+# first one, or a prompt for each, would show.
 @test "zg remove merged exits non-zero and keeps everything when the prompt is declined" {
-    make_repo_with_origin
-    git worktree add -q -b done "$TEST_ROOT/elsewhere/done"
-    run bash -c 'echo n | "$1" remove merged' _ "$ZG"
-    [ "$status" -eq 1 ]
-    [[ "$output" == *"Operation cancelled."* ]]
-    [ -d "$TEST_ROOT/elsewhere/done" ]
-    git show-ref --verify --quiet refs/heads/done
-}
-
-@test "zg remove merged keeps every merged worktree when the prompt is declined" {
     make_repo_with_origin
     local name
     for name in one two three; do git worktree add -q -b "$name" "$TEST_ROOT/elsewhere/$name"; done
-    run bash -c 'echo n | "$1" remove merged' _ "$ZG"
+    run bash -c 'printf nyy | "$1" remove merged' _ "$ZG"
     [ "$status" -eq 1 ]
+    [[ "$output" == *"Operation cancelled."* ]]
     for name in one two three; do
         [[ "$output" == *"  $name"* ]]
         [ -d "$TEST_ROOT/elsewhere/$name" ]
