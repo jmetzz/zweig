@@ -31,7 +31,7 @@ You can configure `zweig` behavior using the following environment variables.
 To override the defaults, you must export these variables manually in your shell rc file (e.g., `.bashrc`, `.zshrc`):
 
 - `ZWEIG_WORKTREE_DIR`: Specifies the base directory where worktrees are created. It doesn't limit which worktrees zg manages: bulk commands (`list`, `status`, `sync all`, `prune trees`, `remove merged`, `select`) act on every worktree of the repo, wherever it lives on disk, and `migrate` skips any branch already checked out in one of them.
-    Default: `<repo-root>/.worktrees`, resolved per repository (same directory whether you're in the main checkout or an existing worktree). Falls back to `$HOME/.worktrees` when run outside a Git repository.
+    Default: `<repo-root>/.zweig/worktrees`, resolved per repository (same directory whether you're in the main checkout or an existing worktree). If the repository already has a `<repo-root>/.worktrees` directory (the default in earlier versions), zg keeps using that one instead; it never moves existing worktrees. Falls back to `$HOME/.worktrees` when run outside a Git repository.
 - `ZWEIG_DEFAULT_BRANCH`: Sets the default main branch name for operations (e.g., `create`, `sync`).
     Default: `main`
 - `ZWEIG_DEFAULT_SYNC_SCOPE`: Defines the default scope for `zg sync` if no argument is provided.
@@ -132,7 +132,7 @@ Here are some examples of conversational API usage:
   zg sync all
   ```
 
-- Create a worktree from a pull request number. The worktree checks out the PR's branch and is named `pr-<N>-<branch>`, with `/` turned into `-` (PR 42 on `feat/login-sso` becomes `.worktrees/pr-42-feat-login-sso`). Running it again switches to the existing worktree:
+- Create a worktree from a pull request number. The worktree checks out the PR's branch and is named `pr-<N>-<branch>`, with `/` turned into `-` (PR 42 on `feat/login-sso` becomes `.zweig/worktrees/pr-42-feat-login-sso`). Running it again switches to the existing worktree:
 
   ```bash
   zg create from-pr 42

@@ -40,19 +40,34 @@ make_repo() {
     [ ! -e "$HOME/.worktrees" ]
 }
 
-@test "zg list in a fresh repo does not create .worktrees" {
+@test "zg list in a fresh repo does not create .zweig/worktrees" {
     make_repo
     run "$ZG" list
     [ "$status" -eq 0 ]
-    [ ! -e "$REPO/.worktrees" ]
+    [ ! -e "$REPO/.zweig" ]
 }
 
-@test "zg create in a fresh repo creates the worktree dir on demand" {
+@test "zg create in a fresh repo creates .zweig/worktrees on demand" {
     make_repo
     run "$ZG" create foo
     [ "$status" -eq 0 ]
+    [ -d "$REPO/.zweig/worktrees/foo" ]
+    [ "$(git -C "$REPO/.zweig/worktrees/foo" branch --show-current)" = "foo" ]
+    [ ! -e "$REPO/.worktrees" ]
+}
+
+@test "zg create keeps using a .worktrees directory that already exists" {
+    make_repo
+    mkdir "$REPO/.worktrees"
+    run "$ZG" create foo
+    [ "$status" -eq 0 ]
     [ -d "$REPO/.worktrees/foo" ]
-    [ "$(git -C "$REPO/.worktrees/foo" branch --show-current)" = "foo" ]
+    # Same answer from inside a linked worktree.
+    cd "$REPO/.worktrees/foo"
+    run "$ZG" create bar
+    [ "$status" -eq 0 ]
+    [ -d "$REPO/.worktrees/bar" ]
+    [ ! -e "$REPO/.zweig" ]
 }
 
 @test "zg version outside a repo does not create ~/.worktrees" {
@@ -62,11 +77,11 @@ make_repo() {
     [ ! -e "$HOME/.worktrees" ]
 }
 
-@test "zg status in a fresh repo does not create .worktrees" {
+@test "zg status in a fresh repo does not create .zweig/worktrees" {
     make_repo
     run "$ZG" status
     [ "$status" -eq 0 ]
-    [ ! -e "$REPO/.worktrees" ]
+    [ ! -e "$REPO/.zweig" ]
 }
 
 @test "zg select in a fresh repo reports no worktrees" {
@@ -78,7 +93,7 @@ make_repo() {
     PATH="$TEST_ROOT/bin:$PATH" run "$ZG" select
     [ "$status" -ne 0 ]
     [[ "$output" == *"No worktrees found"* ]]
-    [ ! -e "$REPO/.worktrees" ]
+    [ ! -e "$REPO/.zweig" ]
 }
 
 @test "zg create honours a ZWEIG_WORKTREE_DIR that does not exist yet" {
@@ -87,7 +102,18 @@ make_repo() {
     run "$ZG" create foo
     [ "$status" -eq 0 ]
     [ -d "$ZWEIG_WORKTREE_DIR/foo" ]
-    [ ! -e "$REPO/.worktrees" ]
+    [ ! -e "$REPO/.zweig" ]
+}
+
+@test "zg create honours ZWEIG_WORKTREE_DIR over an existing .worktrees directory" {
+    make_repo
+    mkdir "$REPO/.worktrees"
+    export ZWEIG_WORKTREE_DIR="$TEST_ROOT/custom"
+    run "$ZG" create foo
+    [ "$status" -eq 0 ]
+    [ -d "$ZWEIG_WORKTREE_DIR/foo" ]
+    [ ! -e "$REPO/.worktrees/foo" ]
+    [ ! -e "$REPO/.zweig" ]
 }
 
 # Physical path, so macOS /var -> /private/var symlinks don't cause mismatches.
@@ -106,7 +132,7 @@ realdir() { (cd "$1" && pwd -P); }
     "$ZG" create foo >/dev/null
     run "$ZG" path foo
     [ "$status" -eq 0 ]
-    [ "$(realdir "$output")" = "$(realdir "$REPO/.worktrees/foo")" ]
+    [ "$(realdir "$output")" = "$(realdir "$REPO/.zweig/worktrees/foo")" ]
 }
 
 @test "zg path finds a slash-named branch whose directory name differs" {
@@ -143,24 +169,24 @@ realdir() { (cd "$1" && pwd -P); }
 
 @test "zg path matches a directory name that differs from its branch" {
     make_repo
-    git worktree add -q "$REPO/.worktrees/custom-dir" -b other-branch
+    git worktree add -q "$REPO/.zweig/worktrees/custom-dir" -b other-branch
     run "$ZG" path custom-dir
     [ "$status" -eq 0 ]
-    [ "$(realdir "$output")" = "$(realdir "$REPO/.worktrees/custom-dir")" ]
+    [ "$(realdir "$output")" = "$(realdir "$REPO/.zweig/worktrees/custom-dir")" ]
 }
 
 @test "zg path prefers the directory-name match over a branch of the same name" {
     make_repo
-    git worktree add -q "$REPO/.worktrees/collide" -b dir-owner
+    git worktree add -q "$REPO/.zweig/worktrees/collide" -b dir-owner
     git worktree add -q "$TEST_ROOT/elsewhere/collide" -b collide
     run "$ZG" path collide
     [ "$status" -eq 0 ]
-    [ "$(realdir "$output")" = "$(realdir "$REPO/.worktrees/collide")" ]
+    [ "$(realdir "$output")" = "$(realdir "$REPO/.zweig/worktrees/collide")" ]
 }
 
 @test "zg path rejects relative path components" {
     make_repo
-    mkdir -p "$REPO/.worktrees"
+    mkdir -p "$REPO/.zweig/worktrees"
     run "$ZG" path ..
     [ "$status" -ne 0 ]
 }
@@ -252,7 +278,7 @@ realdir() { (cd "$1" && pwd -P); }
     [ "$status" -eq 0 ]
     [ ! -e "$TEST_ROOT/elsewhere/ext/stale-file" ]
     [ "$(git -C "$TEST_ROOT/elsewhere/ext" branch --show-current)" = "ext-branch" ]
-    [ ! -e "$REPO/.worktrees/ext-branch" ]
+    [ ! -e "$REPO/.zweig/worktrees/ext-branch" ]
 }
 
 @test "zg remove still removes a zg-created worktree and keeps its branch" {
@@ -260,16 +286,16 @@ realdir() { (cd "$1" && pwd -P); }
     "$ZG" create foo >/dev/null
     run bash -c 'echo y | "$1" remove foo' _ "$ZG"
     [ "$status" -eq 0 ]
-    [ ! -e "$REPO/.worktrees/foo" ]
+    [ ! -e "$REPO/.zweig/worktrees/foo" ]
     git show-ref --verify --quiet refs/heads/foo
 }
 
 @test "zg finalize by directory name deletes the branch checked out there" {
     make_repo
-    git worktree add -q "$REPO/.worktrees/feature__foo" -b feature/foo
+    git worktree add -q "$REPO/.zweig/worktrees/feature__foo" -b feature/foo
     run "$ZG" finalize feature__foo --force
     [ "$status" -eq 0 ]
-    [ ! -e "$REPO/.worktrees/feature__foo" ]
+    [ ! -e "$REPO/.zweig/worktrees/feature__foo" ]
     ! git show-ref --verify --quiet refs/heads/feature/foo
 }
 
@@ -285,11 +311,11 @@ realdir() { (cd "$1" && pwd -P); }
 
 @test "zg rebuild refuses a detached worktree and leaves it in place" {
     make_repo
-    git worktree add -q --detach "$REPO/.worktrees/detached"
+    git worktree add -q --detach "$REPO/.zweig/worktrees/detached"
     run "$ZG" rebuild detached --force
     [ "$status" -ne 0 ]
     [[ "$output" == *"detached HEAD"* ]]
-    [ -d "$REPO/.worktrees/detached" ]
+    [ -d "$REPO/.zweig/worktrees/detached" ]
 }
 
 @test "zg remove and finalize refuse to run from inside the target worktree" {
@@ -358,10 +384,10 @@ realdir() { (cd "$1" && pwd -P); }
 @test "zg finalize of a detached worktree keeps a branch sharing its name" {
     make_repo
     git branch foo
-    git worktree add -q --detach "$REPO/.worktrees/foo"
+    git worktree add -q --detach "$REPO/.zweig/worktrees/foo"
     run "$ZG" finalize foo --force
     [ "$status" -eq 0 ]
-    [ ! -e "$REPO/.worktrees/foo" ]
+    [ ! -e "$REPO/.zweig/worktrees/foo" ]
     git show-ref --verify --quiet refs/heads/foo
 }
 
@@ -370,7 +396,7 @@ realdir() { (cd "$1" && pwd -P); }
 make_default_branch_worktree() {
     make_repo
     git checkout -q -b dev
-    git worktree add -q "$REPO/.worktrees/other" main
+    git worktree add -q "$REPO/.zweig/worktrees/other" main
 }
 
 @test "zg finalize refuses a directory holding the default branch without --force" {
@@ -378,7 +404,7 @@ make_default_branch_worktree() {
     run bash -c 'echo y | "$1" finalize other' _ "$ZG"
     [ "$status" -ne 0 ]
     [[ "$output" == *"'other' holds the default branch 'main'"* ]]
-    [ -d "$REPO/.worktrees/other" ]
+    [ -d "$REPO/.zweig/worktrees/other" ]
 }
 
 @test "zg remove refuses a directory holding the default branch without --force" {
@@ -387,36 +413,36 @@ make_default_branch_worktree() {
     [ "$status" -ne 0 ]
     [ -z "$output" ]
     [[ "$stderr" == *"'other' holds the default branch 'main'"* ]]
-    [ -d "$REPO/.worktrees/other" ]
+    [ -d "$REPO/.zweig/worktrees/other" ]
 }
 
 @test "zg remove refuses a protected worktree on stderr" {
     make_repo
-    git worktree add -q "$REPO/.worktrees/keep" -b keep
-    touch "$REPO/.worktrees/keep/.protected"
+    git worktree add -q "$REPO/.zweig/worktrees/keep" -b keep
+    touch "$REPO/.zweig/worktrees/keep/.protected"
     run --separate-stderr bash -c 'echo y | "$1" remove keep' _ "$ZG"
     [ "$status" -ne 0 ]
     [ -z "$output" ]
     [[ "$stderr" == *"'keep' is protected"* ]]
-    [ -d "$REPO/.worktrees/keep" ]
+    [ -d "$REPO/.zweig/worktrees/keep" ]
 }
 
 @test "zg remove refuses a worktree whose branch can't be read and leaves it" {
     make_repo
-    git worktree add -q "$REPO/.worktrees/broken" -b broken
-    echo "gitdir: $TEST_ROOT/nonexistent" > "$REPO/.worktrees/broken/.git"
+    git worktree add -q "$REPO/.zweig/worktrees/broken" -b broken
+    echo "gitdir: $TEST_ROOT/nonexistent" > "$REPO/.zweig/worktrees/broken/.git"
     run bash -c 'echo y | "$1" remove broken' _ "$ZG"
     [ "$status" -ne 0 ]
     [[ "$output" == *"Cannot read the branch"* ]]
-    [ -d "$REPO/.worktrees/broken" ]
+    [ -d "$REPO/.zweig/worktrees/broken" ]
 }
 
 @test "zg remove removes a detached worktree without --force" {
     make_repo
-    git worktree add -q --detach "$REPO/.worktrees/detached"
+    git worktree add -q --detach "$REPO/.zweig/worktrees/detached"
     run bash -c 'echo y | "$1" remove detached' _ "$ZG"
     [ "$status" -eq 0 ]
-    [ ! -e "$REPO/.worktrees/detached" ]
+    [ ! -e "$REPO/.zweig/worktrees/detached" ]
 }
 
 @test "zg rebuild refuses a directory holding the default branch without --force" {
@@ -424,24 +450,24 @@ make_default_branch_worktree() {
     run bash -c 'echo y | "$1" rebuild other' _ "$ZG"
     [ "$status" -ne 0 ]
     [[ "$output" == *"'other' holds the default branch 'main'"* ]]
-    [ -d "$REPO/.worktrees/other" ]
+    [ -d "$REPO/.zweig/worktrees/other" ]
 }
 
 @test "zg remove --force removes a directory holding the default branch but keeps the branch" {
     make_default_branch_worktree
     run "$ZG" remove other --force
     [ "$status" -eq 0 ]
-    [ ! -e "$REPO/.worktrees/other" ]
+    [ ! -e "$REPO/.zweig/worktrees/other" ]
     git show-ref --verify --quiet refs/heads/main
 }
 
 @test "zg rebuild --force recreates a directory holding the default branch and keeps the branch" {
     make_default_branch_worktree
-    touch "$REPO/.worktrees/other/stale-file"
+    touch "$REPO/.zweig/worktrees/other/stale-file"
     run "$ZG" rebuild other --force
     [ "$status" -eq 0 ]
-    [ ! -e "$REPO/.worktrees/other/stale-file" ]
-    [ "$(git -C "$REPO/.worktrees/other" branch --show-current)" = "main" ]
+    [ ! -e "$REPO/.zweig/worktrees/other/stale-file" ]
+    [ "$(git -C "$REPO/.zweig/worktrees/other" branch --show-current)" = "main" ]
     git show-ref --verify --quiet refs/heads/main
 }
 
@@ -452,7 +478,7 @@ make_default_branch_worktree() {
     run "$ZG" finalize other --force
     [ "$status" -eq 0 ]
     [[ "$output" == *"Removed worktree 'other'; kept the default branch 'main'"* ]]
-    [ ! -e "$REPO/.worktrees/other" ]
+    [ ! -e "$REPO/.zweig/worktrees/other" ]
     git show-ref --verify --quiet refs/heads/main
 }
 
@@ -530,11 +556,11 @@ pty_unavailable() {
 
 @test "zg finalize prompt for a detached worktree says there is no branch to delete" {
     make_repo
-    git worktree add -q --detach "$REPO/.worktrees/det"
+    git worktree add -q --detach "$REPO/.zweig/worktrees/det"
     run_finalize_pty det
     [ "$status" -eq 1 ]
-    [[ "$output" == *"remove worktree "*"/.worktrees/det (detached; no branch to delete)"* ]]
-    [ -d "$REPO/.worktrees/det" ]
+    [[ "$output" == *"remove worktree "*"/.zweig/worktrees/det (detached; no branch to delete)"* ]]
+    [ -d "$REPO/.zweig/worktrees/det" ]
 }
 
 @test "zg finalize prompt for a branch without a worktree says there is no worktree" {
@@ -548,58 +574,58 @@ pty_unavailable() {
 
 @test "zg finalize --force of a detached worktree needs no reachable origin" {
     make_repo_with_origin
-    git worktree add -q --detach "$REPO/.worktrees/det"
+    git worktree add -q --detach "$REPO/.zweig/worktrees/det"
     git remote set-url origin "$TEST_ROOT/missing"
     run "$ZG" finalize det --force
     [ "$status" -eq 0 ]
-    [ ! -e "$REPO/.worktrees/det" ]
+    [ ! -e "$REPO/.zweig/worktrees/det" ]
 }
 
 @test "zg finalize --force of a worktree holding the default branch needs no reachable origin" {
     make_repo_with_origin
     git checkout -q -b dev
-    git worktree add -q "$REPO/.worktrees/other" main
+    git worktree add -q "$REPO/.zweig/worktrees/other" main
     git remote set-url origin "$TEST_ROOT/missing"
     run "$ZG" finalize other --force
     [ "$status" -eq 0 ]
     [[ "$output" != *"Failed to fetch"* ]]
-    [ ! -e "$REPO/.worktrees/other" ]
+    [ ! -e "$REPO/.zweig/worktrees/other" ]
     git show-ref --verify --quiet refs/heads/main
 }
 
 # The fetch runs before anything is removed, so a failed fetch changes nothing.
 @test "zg finalize --force with unreachable origin fails before removing worktree or branch" {
     make_repo_with_origin
-    git worktree add -q -b feat "$REPO/.worktrees/feat"
+    git worktree add -q -b feat "$REPO/.zweig/worktrees/feat"
     git remote set-url origin "$TEST_ROOT/missing"
     run --separate-stderr "$ZG" finalize feat --force
     [ "$status" -eq 1 ]
     [[ "$stderr" == *"Failed to fetch from origin"* ]]
-    [ -d "$REPO/.worktrees/feat" ]
+    [ -d "$REPO/.zweig/worktrees/feat" ]
     git show-ref --verify --quiet refs/heads/feat
 }
 
 @test "zg finalize --force of a worktree on an unborn branch says there is no branch to delete" {
     make_repo
-    if ! git worktree add -q --orphan -b orph "$REPO/.worktrees/orph" 2>/dev/null; then
+    if ! git worktree add -q --orphan -b orph "$REPO/.zweig/worktrees/orph" 2>/dev/null; then
         skip "git worktree add --orphan needs git >= 2.42"
     fi
     run "$ZG" finalize orph --force
     [ "$status" -eq 0 ]
     [[ "$output" == *"no local branch 'orph' to delete"* ]]
     [[ "$output" != *"default branch"* ]]
-    [ ! -e "$REPO/.worktrees/orph" ]
+    [ ! -e "$REPO/.zweig/worktrees/orph" ]
 }
 
 @test "zg finalize prompt for a worktree on an unborn branch says there is no branch to delete" {
     make_repo
-    if ! git worktree add -q --orphan -b orph "$REPO/.worktrees/orph" 2>/dev/null; then
+    if ! git worktree add -q --orphan -b orph "$REPO/.zweig/worktrees/orph" 2>/dev/null; then
         skip "git worktree add --orphan needs git >= 2.42"
     fi
     run_finalize_pty orph
     [ "$status" -eq 1 ]
     [[ "$output" == *"(no local branch 'orph' to delete)"* ]]
-    [ -d "$REPO/.worktrees/orph" ]
+    [ -d "$REPO/.zweig/worktrees/orph" ]
 }
 
 @test "zg finalize of an unknown name fails without prompting or fetching" {
@@ -630,7 +656,7 @@ pty_unavailable() {
 
 @test "zg protect by branch guards a worktree whose directory name differs" {
     make_repo
-    git worktree add -q "$REPO/.worktrees/feature__foo" -b feature/foo
+    git worktree add -q "$REPO/.zweig/worktrees/feature__foo" -b feature/foo
     run "$ZG" protect feature/foo
     [ "$status" -eq 0 ]
     run bash -c 'echo y | "$1" remove feature__foo' _ "$ZG"
@@ -640,7 +666,7 @@ pty_unavailable() {
     [ "$status" -eq 0 ]
     run bash -c 'echo y | "$1" remove feature/foo' _ "$ZG"
     [ "$status" -eq 0 ]
-    [ ! -e "$REPO/.worktrees/feature__foo" ]
+    [ ! -e "$REPO/.zweig/worktrees/feature__foo" ]
 }
 
 # make_repo plus a bare "origin" holding main, so fetch/rebase/ls-remote work.
@@ -658,7 +684,7 @@ make_repo_with_origin() {
     [ "$(git rev-parse foo)" = "$(git rev-parse origin/main)" ]
     run git rev-parse --abbrev-ref --symbolic-full-name 'foo@{upstream}'
     [ "$status" -ne 0 ]
-    git -C "$REPO/.worktrees/foo" -c push.autoSetupRemote=true push -q
+    git -C "$REPO/.zweig/worktrees/foo" -c push.autoSetupRemote=true push -q
     [ "$(git rev-parse --abbrev-ref --symbolic-full-name 'foo@{upstream}')" = "origin/foo" ]
 }
 
@@ -694,8 +720,8 @@ make_repo_with_origin() {
     run bash -c 'echo y | "$1" prune trees' _ "$ZG"
     [ "$status" -eq 0 ]
     [ ! -e "$TEST_ROOT/outside" ]
-    [ ! -e "$REPO/.worktrees/foo" ]
-    [ -d "$REPO/.worktrees/kept" ]
+    [ ! -e "$REPO/.zweig/worktrees/foo" ]
+    [ -d "$REPO/.zweig/worktrees/kept" ]
     ! git show-ref --verify --quiet refs/heads/ext
     ! git show-ref --verify --quiet refs/heads/foo
 }
@@ -706,13 +732,13 @@ make_repo_with_origin() {
 @test "zg prune trees --force never deletes the default branch even when its remote is gone" {
     make_repo_with_origin
     git checkout -q -b dev
-    git worktree add -q "$REPO/.worktrees/other" main
+    git worktree add -q "$REPO/.zweig/worktrees/other" main
     git push -q origin dev
     git --git-dir="$TEST_ROOT/origin.git" symbolic-ref HEAD refs/heads/dev
     git push -q origin --delete main
     run "$ZG" prune trees --force
     [ "$status" -eq 0 ]
-    [ -d "$REPO/.worktrees/other" ]
+    [ -d "$REPO/.zweig/worktrees/other" ]
     git show-ref --verify --quiet refs/heads/main
 }
 
@@ -738,7 +764,7 @@ make_repo_with_origin() {
     run "$ZG" sync all
     [ "$status" -eq 0 ]
     git -C "$TEST_ROOT/outside" merge-base --is-ancestor origin/main HEAD
-    git -C "$REPO/.worktrees/foo" merge-base --is-ancestor origin/main HEAD
+    git -C "$REPO/.zweig/worktrees/foo" merge-base --is-ancestor origin/main HEAD
 }
 
 @test "zg sync all skips a protected outside worktree" {
@@ -818,7 +844,7 @@ make_repo_with_origin() {
     run --separate-stderr "$ZG" sync all
     [ "$status" -ne 0 ]
     [[ "$stderr" == *"Skipping ext: directory missing"* ]]
-    git -C "$REPO/.worktrees/foo" merge-base --is-ancestor origin/main HEAD
+    git -C "$REPO/.zweig/worktrees/foo" merge-base --is-ancestor origin/main HEAD
 }
 
 @test "zg sync all skips a detached worktree and leaves its HEAD alone" {
@@ -848,7 +874,7 @@ make_repo_with_origin() {
     [ "$status" -ne 0 ]
     [[ "$stderr" == *"'ext' has uncommitted changes"* ]]
     [[ "$stderr" == *"Some worktrees failed to sync"* ]]
-    git -C "$REPO/.worktrees/foo" merge-base --is-ancestor origin/main HEAD
+    git -C "$REPO/.zweig/worktrees/foo" merge-base --is-ancestor origin/main HEAD
     ! git -C "$TEST_ROOT/outside" merge-base --is-ancestor origin/main HEAD
 }
 
@@ -912,7 +938,7 @@ make_repo_with_origin() {
     [ "$status" -ne 0 ]
     [[ "$stderr" == *"Failed to remove worktree dir: $(realdir "$TEST_ROOT/outside")"* ]]
     [ -d "$TEST_ROOT/outside" ]
-    [ ! -e "$REPO/.worktrees/foo" ]
+    [ ! -e "$REPO/.zweig/worktrees/foo" ]
 }
 
 @test "zg prune trees keeps worktrees whose branch was never pushed" {
@@ -927,7 +953,7 @@ make_repo_with_origin() {
     [ "$status" -eq 0 ]
     [[ "$output" == *"No worktrees pruned."* ]]
     [ -d "$TEST_ROOT/outside" ]
-    [ -d "$REPO/.worktrees/foo" ]
+    [ -d "$REPO/.zweig/worktrees/foo" ]
     [ -d "$TEST_ROOT/tracks-local" ]
     git show-ref --verify --quiet refs/heads/ext
     git show-ref --verify --quiet refs/heads/foo
@@ -1026,7 +1052,7 @@ make_repo_with_origin() {
     [[ "$stderr" == *"No 'origin' remote"* ]]
     [[ "$output" != *"Are you sure"* ]]
     [ -d "$TEST_ROOT/outside" ]
-    [ -d "$REPO/.worktrees/foo" ]
+    [ -d "$REPO/.zweig/worktrees/foo" ]
     run "$ZG" prune trees --force
     [ "$status" -eq 1 ]
     [ -d "$TEST_ROOT/outside" ]
@@ -1045,12 +1071,12 @@ make_repo_with_origin() {
 
 @test "zg remove merged checks the branch checked out, not the directory name" {
     make_repo_with_origin
-    git worktree add -q -b feature/foo "$REPO/.worktrees/feature__foo"
+    git worktree add -q -b feature/foo "$REPO/.zweig/worktrees/feature__foo"
     git worktree add -q -b wip "$TEST_ROOT/elsewhere/wip"
     git -C "$TEST_ROOT/elsewhere/wip" commit -q --allow-empty -m "feat: unmerged"
     run "$ZG" remove merged --force
     [ "$status" -eq 0 ]
-    [ ! -e "$REPO/.worktrees/feature__foo" ]
+    [ ! -e "$REPO/.zweig/worktrees/feature__foo" ]
     run git show-ref --verify --quiet refs/heads/feature/foo
     [ "$status" -ne 0 ]
     [ -d "$TEST_ROOT/elsewhere/wip" ]
@@ -1089,7 +1115,7 @@ STUB
 @test "zg select lists outside and detached worktrees with a git log preview" {
     make_repo
     git worktree add -q -b outside "$TEST_ROOT/elsewhere/outside"
-    git worktree add -q -b feature/foo "$REPO/.worktrees/feature__foo"
+    git worktree add -q -b feature/foo "$REPO/.zweig/worktrees/feature__foo"
     git worktree add -q --detach "$TEST_ROOT/elsewhere/loose"
     local sha7; sha7="$(git rev-parse --short=7 HEAD)"
     stub_fzf
@@ -1111,7 +1137,7 @@ STUB
 
 @test "zg select reports no worktrees when only the main checkout exists" {
     make_repo
-    mkdir -p "$REPO/.worktrees"
+    mkdir -p "$REPO/.zweig/worktrees"
     stub_fzf
     run "$ZG" select
     [ "$status" -ne 0 ]
@@ -1127,8 +1153,8 @@ STUB
     [ "$status" -eq 0 ]
     [[ "$output" == *"Already checked out: outside"* ]]
     [[ "$output" != *"fatal"* ]]
-    [ ! -e "$REPO/.worktrees/outside" ]
-    [ "$(git -C "$REPO/.worktrees/loose" branch --show-current)" = "loose" ]
+    [ ! -e "$REPO/.zweig/worktrees/outside" ]
+    [ "$(git -C "$REPO/.zweig/worktrees/loose" branch --show-current)" = "loose" ]
 }
 
 @test "zg sync current rebases the outside worktree it is run from" {
@@ -1164,23 +1190,23 @@ STUB
         [ "$status" -ne 0 ]
         [[ "$output" == *"'ext' is already checked out at "*"/elsewhere/odd-name"* ]]
         [[ "$output" != *"fatal"* ]]
-        [ ! -e "$REPO/.worktrees/ext" ]
+        [ ! -e "$REPO/.zweig/worktrees/ext" ]
     done
 }
 
 @test "zg remove merged leaves a worktree whose directory name shadows a merged branch" {
     make_repo_with_origin
-    # .worktrees/done holds unmerged work on another branch; the merged branch
+    # .zweig/worktrees/done holds unmerged work on another branch; the merged branch
     # "done" lives outside. Finalizing "done" by name would hit the wrong one.
-    git worktree add -q -b other "$REPO/.worktrees/done"
-    git -C "$REPO/.worktrees/done" commit -q --allow-empty -m "feat: unmerged"
+    git worktree add -q -b other "$REPO/.zweig/worktrees/done"
+    git -C "$REPO/.zweig/worktrees/done" commit -q --allow-empty -m "feat: unmerged"
     git worktree add -q -b done "$TEST_ROOT/elsewhere/done"
     git worktree add -q -b also-done "$TEST_ROOT/elsewhere/also-done"
     run "$ZG" remove merged --force
     [ "$status" -ne 0 ]
-    [ -d "$REPO/.worktrees/done" ]
-    [ "$(git -C "$REPO/.worktrees/done" branch --show-current)" = "other" ]
-    [[ "$output" == *"Not finalizing done: its name resolves to $(realdir "$REPO")/.worktrees/done"* ]]
+    [ -d "$REPO/.zweig/worktrees/done" ]
+    [ "$(git -C "$REPO/.zweig/worktrees/done" branch --show-current)" = "other" ]
+    [[ "$output" == *"Not finalizing done: its name resolves to $(realdir "$REPO")/.zweig/worktrees/done"* ]]
     [ ! -e "$TEST_ROOT/elsewhere/also-done" ]
 }
 
@@ -1259,15 +1285,15 @@ STUB
     run "$ZG" create in-main
     [ "$status" -ne 0 ]
     [[ "$output" == *"'in-main' is already checked out at "* ]]
-    [ ! -e "$REPO/.worktrees/in-main" ]
+    [ ! -e "$REPO/.zweig/worktrees/in-main" ]
 }
 
 @test "zg sync current rebases a slash branch whose directory name differs" {
     make_repo_with_origin
-    git worktree add -q -b feature/foo "$REPO/.worktrees/feature__foo"
+    git worktree add -q -b feature/foo "$REPO/.zweig/worktrees/feature__foo"
     git commit -q --allow-empty -m "chore: advance main"
     git push -q origin main
-    cd "$REPO/.worktrees/feature__foo"
+    cd "$REPO/.zweig/worktrees/feature__foo"
     run "$ZG" sync current
     [ "$status" -eq 0 ]
     git merge-base --is-ancestor origin/main HEAD
@@ -1293,10 +1319,10 @@ STUB
 @test "zg migrate names a directory that already exists for another branch" {
     make_repo
     git branch loose
-    mkdir -p "$REPO/.worktrees/loose"
+    mkdir -p "$REPO/.zweig/worktrees/loose"
     run "$ZG" migrate
     [ "$status" -eq 0 ]
-    [[ "$output" == *"Directory already exists, not migrating loose: "*"/.worktrees/loose"* ]]
+    [[ "$output" == *"Directory already exists, not migrating loose: "*"/.zweig/worktrees/loose"* ]]
 }
 
 # Only runs where /bin/bash is older than 4.3 (macOS); CI skips it.
@@ -1335,7 +1361,7 @@ STUB
     run "$ZG" create from main
     [ "$status" -ne 0 ]
     [[ "$output" == *"Branch 'main' is protected"* ]]
-    [ ! -e "$REPO/.worktrees/main" ]
+    [ ! -e "$REPO/.zweig/worktrees/main" ]
 }
 
 @test "zg migrate migrates a branch whose name starts with the default branch" {
@@ -1343,7 +1369,7 @@ STUB
     git branch main-fix
     run "$ZG" migrate
     [ "$status" -eq 0 ]
-    [ "$(git -C "$REPO/.worktrees/main-fix" branch --show-current)" = "main-fix" ]
+    [ "$(git -C "$REPO/.zweig/worktrees/main-fix" branch --show-current)" = "main-fix" ]
 }
 
 # Byte offset of the first occurrence of $2 in $1. Comparing offsets across rows
@@ -1354,7 +1380,7 @@ col_of() { local prefix="${1%%"$2"*}"; echo "${#prefix}"; }
 @test "zg list shows names only, main first then sorted, and marks the current worktree" {
     make_repo
     git worktree add -q -b zeta "$TEST_ROOT/elsewhere/zeta"
-    git worktree add -q -b alpha "$REPO/.worktrees/alpha"
+    git worktree add -q -b alpha "$REPO/.zweig/worktrees/alpha"
     git worktree add -q --detach "$TEST_ROOT/elsewhere/loose"
     local sha7; sha7="$(git rev-parse --short=7 HEAD)"
     run "$ZG" list
@@ -1453,12 +1479,12 @@ col_of() { local prefix="${1%%"$2"*}"; echo "${#prefix}"; }
     [[ "${lines[-1]}" == "  ext "*"↑? ↓?" ]]
 }
 
-@test "zg list and status mark only the nested worktree when run inside .worktrees or a subfolder" {
+@test "zg list and status mark only the nested worktree when run inside .zweig/worktrees or a subfolder" {
     make_repo_with_origin
     "$ZG" create foo >/dev/null 2>&1
-    mkdir -p "$REPO/.worktrees/foo/sub/dir" "$REPO/docs"
+    mkdir -p "$REPO/.zweig/worktrees/foo/sub/dir" "$REPO/docs"
     local where
-    for where in "$REPO/.worktrees/foo" "$REPO/.worktrees/foo/sub/dir"; do
+    for where in "$REPO/.zweig/worktrees/foo" "$REPO/.zweig/worktrees/foo/sub/dir"; do
         cd "$where"
         run "$ZG" list
         [ "$output" = "$(printf '%s\n' "  main" "* foo")" ]
@@ -1541,7 +1567,7 @@ col_of() { local prefix="${1%%"$2"*}"; echo "${#prefix}"; }
     run --separate-stderr "$ZG" create bar
     [ "$status" -eq 0 ]
     [[ "$stderr" != *"No such file or directory"* ]]
-    [ -d "$REPO/.worktrees/bar" ]
+    [ -d "$REPO/.zweig/worktrees/bar" ]
     [ ! -e "$HOME/.worktrees" ]
 }
 
@@ -1595,11 +1621,11 @@ stub_gh() {
     export GH_HEAD=pr-branch
     run with_shim bash 'zg create from-pr 42 >/dev/null 2>&1 || exit 10; pwd -P'
     [ "$status" -eq 0 ]
-    [ "$output" = "$(realdir "$REPO/.worktrees/pr-42-pr-branch")" ]
-    [ "$(git -C "$REPO/.worktrees/pr-42-pr-branch" branch --show-current)" = "pr-branch" ]
+    [ "$output" = "$(realdir "$REPO/.zweig/worktrees/pr-42-pr-branch")" ]
+    [ "$(git -C "$REPO/.zweig/worktrees/pr-42-pr-branch" branch --show-current)" = "pr-branch" ]
     run with_shim bash 'zg create from_pr 42 >/dev/null || exit 10; pwd -P'
     [ "$status" -eq 0 ]
-    [ "$output" = "$(realdir "$REPO/.worktrees/pr-42-pr-branch")" ]
+    [ "$output" = "$(realdir "$REPO/.zweig/worktrees/pr-42-pr-branch")" ]
 }
 
 @test "shim under zsh: zg root, select, main and create from-pr move the shell" {
@@ -1620,7 +1646,7 @@ stub_gh() {
     [ "${lines[0]}" = "$(realdir "$REPO")" ]
     [ "${lines[1]}" = "$(realdir "$TEST_ROOT/elsewhere/outside")" ]
     [ "${lines[2]}" = "$(realdir "$REPO")" ]
-    [ "${lines[3]}" = "$(realdir "$REPO/.worktrees/pr-42-pr-branch")" ]
+    [ "${lines[3]}" = "$(realdir "$REPO/.zweig/worktrees/pr-42-pr-branch")" ]
 }
 
 @test "without the shim, moving commands print the path and a shim hint, never 'Switched'" {
@@ -1758,8 +1784,8 @@ STUB
     export GH_HEAD=pr-branch
     run with_shim bash 'zg create -s foo >/dev/null 2>&1 || exit 10; pwd -P; zg create from-pr 43 -s >/dev/null 2>&1 || exit 11; pwd -P'
     [ "$status" -eq 0 ]
-    [ "${lines[0]}" = "$(realdir "$REPO/.worktrees/foo")" ]
-    [ "${lines[1]}" = "$(realdir "$REPO/.worktrees/pr-43-pr-branch")" ]
+    [ "${lines[0]}" = "$(realdir "$REPO/.zweig/worktrees/foo")" ]
+    [ "${lines[1]}" = "$(realdir "$REPO/.zweig/worktrees/pr-43-pr-branch")" ]
 }
 
 @test "zg create from-pr names the worktree pr-<N>-<branch>, flattening slashes, on the real branch" {
@@ -1770,17 +1796,17 @@ STUB
     export GH_HEAD=feat/login-sso
     run "$ZG" create from-pr 42
     [ "$status" -eq 0 ]
-    [ -d "$REPO/.worktrees/pr-42-feat-login-sso" ]
-    [ ! -e "$REPO/.worktrees/42" ]
-    [ ! -e "$REPO/.worktrees/pr-42-feat" ]
-    [ "$(git -C "$REPO/.worktrees/pr-42-feat-login-sso" branch --show-current)" = "feat/login-sso" ]
-    [ "$(cat "$REPO/.worktrees/pr-42-feat-login-sso/.env")" = "SECRET=1" ]
-    [[ "$output" == *"Path: $(realdir "$REPO")/.worktrees/pr-42-feat-login-sso"* ]]
+    [ -d "$REPO/.zweig/worktrees/pr-42-feat-login-sso" ]
+    [ ! -e "$REPO/.zweig/worktrees/42" ]
+    [ ! -e "$REPO/.zweig/worktrees/pr-42-feat" ]
+    [ "$(git -C "$REPO/.zweig/worktrees/pr-42-feat-login-sso" branch --show-current)" = "feat/login-sso" ]
+    [ "$(cat "$REPO/.zweig/worktrees/pr-42-feat-login-sso/.env")" = "SECRET=1" ]
+    [[ "$output" == *"Path: $(realdir "$REPO")/.zweig/worktrees/pr-42-feat-login-sso"* ]]
     run "$ZG" create from-pr 42
     [ "$status" -eq 0 ]
     [[ "$output" == *"already exists"* ]]
-    [[ "$output" == *"Path: $(realdir "$REPO")/.worktrees/pr-42-feat-login-sso"* ]]
-    [ "$(ls "$REPO/.worktrees")" = "pr-42-feat-login-sso" ]
+    [[ "$output" == *"Path: $(realdir "$REPO")/.zweig/worktrees/pr-42-feat-login-sso"* ]]
+    [ "$(ls "$REPO/.zweig/worktrees")" = "pr-42-feat-login-sso" ]
 }
 
 @test "zg create from-pr switches to the PR branch's worktree wherever it is, creating nothing" {
@@ -1789,38 +1815,38 @@ STUB
     git worktree add -q "$TEST_ROOT/elsewhere/sso" -b feat/login-sso
     # A worktree-dir directory named like the branch, holding another branch,
     # must not shadow the branch's real worktree.
-    git worktree add -q "$REPO/.worktrees/feat/login-sso" -b decoy
+    git worktree add -q "$REPO/.zweig/worktrees/feat/login-sso" -b decoy
     stub_gh
     export GH_HEAD=feat/login-sso
     run "$ZG" create from-pr 42
     [ "$status" -eq 0 ]
     [[ "$output" == *"already checked out"* ]]
     [[ "$output" == *"Path: $(realdir "$TEST_ROOT/elsewhere/sso")"* ]]
-    [ "$(ls "$REPO/.worktrees")" = "feat" ]
+    [ "$(ls "$REPO/.zweig/worktrees")" = "feat" ]
 }
 
 @test "zg create from-pr reuses a worktree from the old <N> naming" {
     make_repo_with_origin
     git push -q origin main:pr-branch
-    git worktree add -q "$REPO/.worktrees/42" -b pr-branch
+    git worktree add -q "$REPO/.zweig/worktrees/42" -b pr-branch
     stub_gh
     unset GH_HEAD # found offline, without asking gh
     run "$ZG" create from-pr 42
     [ "$status" -eq 0 ]
-    [[ "$output" == *"Path: $(realdir "$REPO")/.worktrees/42"* ]]
-    [ "$(ls "$REPO/.worktrees")" = "42" ]
+    [[ "$output" == *"Path: $(realdir "$REPO")/.zweig/worktrees/42"* ]]
+    [ "$(ls "$REPO/.zweig/worktrees")" = "42" ]
 }
 
 @test "zg create from-pr finds an existing pr-<N>-* worktree without asking gh" {
     make_repo
-    git worktree add -q "$REPO/.worktrees/pr-42-renamed" -b renamed
-    git worktree add -q "$REPO/.worktrees/pr-420-other" -b other
+    git worktree add -q "$REPO/.zweig/worktrees/pr-42-renamed" -b renamed
+    git worktree add -q "$REPO/.zweig/worktrees/pr-420-other" -b other
     stub_gh
     unset GH_HEAD # the stub now fails like an offline gh
     run "$ZG" create from-pr 42
     [ "$status" -eq 0 ]
     [[ "$output" == *"already exists"* ]]
-    [[ "$output" == *"Path: $(realdir "$REPO")/.worktrees/pr-42-renamed"* ]]
+    [[ "$output" == *"Path: $(realdir "$REPO")/.zweig/worktrees/pr-42-renamed"* ]]
     # pr-4 must not match pr-42-* or pr-420-*: it falls through to gh, which fails.
     run "$ZG" create from-pr 4
     [ "$status" -eq 1 ]
@@ -1829,11 +1855,11 @@ STUB
 
 @test "zg create from-pr asks gh which worktree is current when several pr-<N>-* exist" {
     make_repo
-    git worktree add -q "$REPO/.worktrees/pr-42-old-name" -b old-name
+    git worktree add -q "$REPO/.zweig/worktrees/pr-42-old-name" -b old-name
     git worktree add -q "$TEST_ROOT/elsewhere/new" -b new-name
     # Named like the current branch but holding another one: only gh's answer,
     # looked up by branch, may decide.
-    git worktree add -q "$REPO/.worktrees/pr-42-new-name" -b decoy
+    git worktree add -q "$REPO/.zweig/worktrees/pr-42-new-name" -b decoy
     stub_gh
     export GH_HEAD=new-name
     run "$ZG" create from-pr 42
@@ -1851,7 +1877,7 @@ STUB
     for target in pr-42-feat-login-sso feat/login-sso; do
         run "$ZG" switch "$target"
         [ "$status" -eq 0 ]
-        [[ "$output" == *"Path: $(realdir "$REPO")/.worktrees/pr-42-feat-login-sso"* ]]
+        [[ "$output" == *"Path: $(realdir "$REPO")/.zweig/worktrees/pr-42-feat-login-sso"* ]]
     done
 }
 
@@ -1867,33 +1893,33 @@ STUB
     run --separate-stderr "$ZG" create from-pr
     [ "$status" -eq 1 ]
     [[ "$stderr" == *"Missing PR ID"* ]]
-    [ ! -e "$REPO/.worktrees" ]
+    [ ! -e "$REPO/.zweig" ]
 }
 
 @test "zg create from-pr creates a new worktree when several pr-<N>-* exist and none holds the PR branch" {
     make_repo_with_origin
     git push -q origin main:renamed
-    git worktree add -q "$REPO/.worktrees/pr-42-first" -b first
-    git worktree add -q "$REPO/.worktrees/pr-42-second" -b second
+    git worktree add -q "$REPO/.zweig/worktrees/pr-42-first" -b first
+    git worktree add -q "$REPO/.zweig/worktrees/pr-42-second" -b second
     stub_gh
     export GH_HEAD=renamed
     run "$ZG" create from-pr 42
     [ "$status" -eq 0 ]
     [[ "$output" == *"Several worktrees match PR #42"* ]]
-    [ "$(git -C "$REPO/.worktrees/pr-42-renamed" branch --show-current)" = "renamed" ]
-    [[ "$output" == *"Path: $(realdir "$REPO")/.worktrees/pr-42-renamed"* ]]
+    [ "$(git -C "$REPO/.zweig/worktrees/pr-42-renamed" branch --show-current)" = "renamed" ]
+    [[ "$output" == *"Path: $(realdir "$REPO")/.zweig/worktrees/pr-42-renamed"* ]]
 }
 
 @test "zg create from-pr ignores a leftover pr-<N>-* directory that isn't a worktree" {
     make_repo_with_origin
     git push -q origin main:pr-branch
-    mkdir -p "$REPO/.worktrees/pr-42-leftover"
+    mkdir -p "$REPO/.zweig/worktrees/pr-42-leftover"
     stub_gh
     export GH_HEAD=pr-branch
     run "$ZG" create from-pr 42
     [ "$status" -eq 0 ]
     [[ "$output" != *"already exists"* ]]
-    [ "$(git -C "$REPO/.worktrees/pr-42-pr-branch" branch --show-current)" = "pr-branch" ]
+    [ "$(git -C "$REPO/.zweig/worktrees/pr-42-pr-branch" branch --show-current)" = "pr-branch" ]
 }
 
 @test "zg create from-pr reports a PR branch whose worktree directory was deleted, creating nothing" {
@@ -1907,7 +1933,7 @@ STUB
     [ "$status" -eq 1 ]
     [[ "$output" != *"already checked out"* ]]
     [[ "$output" == *"zg prune metadata"* ]]
-    [ ! -e "$REPO/.worktrees" ]
+    [ ! -e "$REPO/.zweig" ]
 }
 
 @test "zg create from-pr shows gh's reason when it can't resolve the PR" {
@@ -1940,27 +1966,27 @@ STUB
     PATH="$TEST_ROOT/fakegit:$PATH" run --separate-stderr "$ZG" create from-pr 42
     [ "$status" -eq 1 ]
     [[ "$stderr" == *"Could not list worktrees to look up branch 'pr-branch'"* ]]
-    [ ! -e "$REPO/.worktrees" ]
+    [ ! -e "$REPO/.zweig" ]
 }
 
 @test "zg create from-pr asks gh when both an old <N> and a pr-<N>-* worktree exist" {
     make_repo
-    git worktree add -q "$REPO/.worktrees/42" -b legacy
-    git worktree add -q "$REPO/.worktrees/pr-42-current" -b current
+    git worktree add -q "$REPO/.zweig/worktrees/42" -b legacy
+    git worktree add -q "$REPO/.zweig/worktrees/pr-42-current" -b current
     stub_gh
     export GH_HEAD=current
     run "$ZG" create from-pr 42
     [ "$status" -eq 0 ]
     [[ "$output" == *"Several worktrees match PR #42"* ]]
-    [[ "$output" == *"Path: $(realdir "$REPO")/.worktrees/pr-42-current"* ]]
+    [[ "$output" == *"Path: $(realdir "$REPO")/.zweig/worktrees/pr-42-current"* ]]
 }
 
 @test "zg create from-pr skips stale pr-<N>-* directories and a worktree on a branch named <N>" {
     make_repo_with_origin
     git push -q origin main:pr-branch
-    mkdir -p "$REPO/.worktrees/pr-42-stale"
-    echo "gitdir: $TEST_ROOT/removed/gitdir" > "$REPO/.worktrees/pr-42-stale/.git"
-    touch "$REPO/.worktrees/pr-42-file"
+    mkdir -p "$REPO/.zweig/worktrees/pr-42-stale"
+    echo "gitdir: $TEST_ROOT/removed/gitdir" > "$REPO/.zweig/worktrees/pr-42-stale/.git"
+    touch "$REPO/.zweig/worktrees/pr-42-file"
     "$ZG" create 42 >/dev/null 2>&1
     stub_gh
     export GH_HEAD=pr-branch
@@ -1968,7 +1994,7 @@ STUB
     [ "$status" -eq 0 ]
     [[ "$output" != *"already exists"* ]]
     [[ "$output" != *"Several worktrees"* ]]
-    [ "$(git -C "$REPO/.worktrees/pr-42-pr-branch" branch --show-current)" = "pr-branch" ]
+    [ "$(git -C "$REPO/.zweig/worktrees/pr-42-pr-branch" branch --show-current)" = "pr-branch" ]
 }
 
 @test "zg remove exits non-zero and keeps the worktree when the prompt is declined" {
@@ -2120,18 +2146,18 @@ make_symlinked_git_repo() {
     make_symlinked_git_repo
     run "$ZG" create foo
     [ "$status" -eq 0 ]
-    [ -d "$REPO/.worktrees/foo" ]
-    [ ! -e "$TEST_ROOT/.worktrees" ]
+    [ -d "$REPO/.zweig/worktrees/foo" ]
+    [ ! -e "$TEST_ROOT/.zweig" ]
 }
 
-@test "zg create from inside a linked worktree uses the repo's .worktrees when .git is a symlink" {
+@test "zg create from inside a linked worktree uses the repo's .zweig/worktrees when .git is a symlink" {
     make_symlinked_git_repo
     "$ZG" create foo
-    cd "$REPO/.worktrees/foo"
+    cd "$REPO/.zweig/worktrees/foo"
     run "$ZG" create bar
     [ "$status" -eq 0 ]
-    [ -d "$REPO/.worktrees/bar" ]
-    [ ! -e "$TEST_ROOT/.worktrees" ]
+    [ -d "$REPO/.zweig/worktrees/bar" ]
+    [ ! -e "$TEST_ROOT/.zweig" ]
 }
 
 @test "zg refuses with a clear error when GIT_DIR hides the repo root" {
@@ -2141,9 +2167,9 @@ make_symlinked_git_repo() {
     run --separate-stderr "$ZG" create foo
     [ "$status" -ne 0 ]
     [[ "$stderr" == *"Cannot determine the repository root"* ]]
-    [ ! -e "$TEST_ROOT/.worktrees" ]
+    [ ! -e "$TEST_ROOT/.zweig" ]
     [ ! -e "$HOME/.worktrees" ]
-    [ ! -e "$REPO/.worktrees" ]
+    [ ! -e "$REPO/.zweig" ]
 }
 
 @test "zg help still works when GIT_DIR hides the repo root" {
@@ -2154,7 +2180,7 @@ make_symlinked_git_repo() {
     [ "$status" -eq 0 ]
 }
 
-@test "zg create works from inside a submodule and uses its own .worktrees" {
+@test "zg create works from inside a submodule and uses its own .zweig/worktrees" {
     git init -q -b main "$TEST_ROOT/subsrc"
     git -C "$TEST_ROOT/subsrc" commit -q --allow-empty -m "chore: init"
     make_repo
@@ -2162,8 +2188,8 @@ make_symlinked_git_repo() {
     cd "$REPO/sub"
     run --separate-stderr "$ZG" create foo
     [ "$status" -eq 0 ]
-    [ -d "$REPO/sub/.worktrees/foo" ]
-    [ ! -e "$REPO/.worktrees" ]
+    [ -d "$REPO/sub/.zweig/worktrees/foo" ]
+    [ ! -e "$REPO/.zweig" ]
 }
 
 @test "zg create resolves the work tree of a --separate-git-dir repo" {
@@ -2172,8 +2198,8 @@ make_symlinked_git_repo() {
     git commit -q --allow-empty -m "chore: init"
     run --separate-stderr "$ZG" create foo
     [ "$status" -eq 0 ]
-    [ -d "$TEST_ROOT/sep/.worktrees/foo" ]
-    [ ! -e "$TEST_ROOT/.worktrees" ]
+    [ -d "$TEST_ROOT/sep/.zweig/worktrees/foo" ]
+    [ ! -e "$TEST_ROOT/.zweig" ]
 }
 
 # Git accepts a gitfile with CRLF line endings or without a final newline.
@@ -2184,7 +2210,7 @@ make_symlinked_git_repo() {
     printf 'gitdir: %s\r\n' "$TEST_ROOT/sepgit" >"$TEST_ROOT/sep/.git"
     run --separate-stderr "$ZG" create foo
     [ "$status" -eq 0 ]
-    [ -d "$TEST_ROOT/sep/.worktrees/foo" ]
+    [ -d "$TEST_ROOT/sep/.zweig/worktrees/foo" ]
 }
 
 @test "zg create reads a .git gitfile without a final newline" {
@@ -2194,7 +2220,7 @@ make_symlinked_git_repo() {
     printf 'gitdir: %s' "$TEST_ROOT/sepgit" >"$TEST_ROOT/sep/.git"
     run --separate-stderr "$ZG" create foo
     [ "$status" -eq 0 ]
-    [ -d "$TEST_ROOT/sep/.worktrees/foo" ]
+    [ -d "$TEST_ROOT/sep/.zweig/worktrees/foo" ]
 }
 
 # Moves the git dir into a directory that is itself called .git-like
@@ -2210,18 +2236,18 @@ make_nested_dotgit_repo() {
     make_nested_dotgit_repo
     run "$ZG" create foo
     [ "$status" -eq 0 ]
-    [ -d "$REPO/.worktrees/foo" ]
-    [ ! -e "$TEST_ROOT/store/proj/.worktrees" ]
+    [ -d "$REPO/.zweig/worktrees/foo" ]
+    [ ! -e "$TEST_ROOT/store/proj/.zweig" ]
 }
 
 @test "zg create from a linked worktree uses the work tree when .git is a symlink to a dir named .git elsewhere" {
     make_nested_dotgit_repo
     "$ZG" create foo
-    cd "$REPO/.worktrees/foo"
+    cd "$REPO/.zweig/worktrees/foo"
     run "$ZG" create bar
     [ "$status" -eq 0 ]
-    [ -d "$REPO/.worktrees/bar" ]
-    [ ! -e "$TEST_ROOT/store/proj/.worktrees" ]
+    [ -d "$REPO/.zweig/worktrees/bar" ]
+    [ ! -e "$TEST_ROOT/store/proj/.zweig" ]
 }
 
 @test "zg refuses from a linked worktree outside a symlinked-.git repo, naming the fix" {
@@ -2233,10 +2259,10 @@ make_nested_dotgit_repo() {
     [[ "$stderr" == *"Cannot determine the repository root"* ]]
     [[ "$stderr" == *"ZWEIG_WORKTREE_DIR"* ]]
     [[ "$stderr" == *"$TEST_ROOT/gitstore"* ]]
-    [ ! -e "$TEST_ROOT/.worktrees" ]
+    [ ! -e "$TEST_ROOT/.zweig" ]
     [ ! -e "$HOME/.worktrees" ]
-    [ ! -e "$REPO/.worktrees" ]
-    [ ! -e "$TEST_ROOT/elsewhere/outside/.worktrees" ]
+    [ ! -e "$REPO/.zweig" ]
+    [ ! -e "$TEST_ROOT/elsewhere/outside/.zweig" ]
 }
 
 @test "an explicit ZWEIG_WORKTREE_DIR lets zg work from a linked worktree outside a symlinked-.git repo" {
@@ -2278,34 +2304,34 @@ make_nested_dotgit_repo() {
     cd "$REPO/sub"
     run "$ZG" create foo
     [ "$status" -eq 0 ]
-    [ -d "$REPO/.worktrees/foo" ]
-    [ ! -e "$REPO/sub/.worktrees" ]
+    [ -d "$REPO/.zweig/worktrees/foo" ]
+    [ ! -e "$REPO/sub/.zweig" ]
 }
 
-@test "zg create from a linked worktree of a submodule uses the submodule's .worktrees" {
+@test "zg create from a linked worktree of a submodule uses the submodule's .zweig/worktrees" {
     git init -q -b main "$TEST_ROOT/subsrc"
     git -C "$TEST_ROOT/subsrc" commit -q --allow-empty -m "chore: init"
     make_repo
     git -c protocol.file.allow=always submodule add -q "$TEST_ROOT/subsrc" sub
     cd "$REPO/sub"
     "$ZG" create foo
-    cd "$REPO/sub/.worktrees/foo"
+    cd "$REPO/sub/.zweig/worktrees/foo"
     run "$ZG" create bar
     [ "$status" -eq 0 ]
-    [ -d "$REPO/sub/.worktrees/bar" ]
-    [ ! -e "$REPO/.worktrees" ]
+    [ -d "$REPO/sub/.zweig/worktrees/bar" ]
+    [ ! -e "$REPO/.zweig" ]
 }
 
-@test "zg create from a linked worktree of a --separate-git-dir repo uses the work tree's .worktrees" {
+@test "zg create from a linked worktree of a --separate-git-dir repo uses the work tree's .zweig/worktrees" {
     git init -q -b main --separate-git-dir "$TEST_ROOT/sepgit" "$TEST_ROOT/sep"
     cd "$TEST_ROOT/sep"
     git commit -q --allow-empty -m "chore: init"
     "$ZG" create foo
-    cd "$TEST_ROOT/sep/.worktrees/foo"
+    cd "$TEST_ROOT/sep/.zweig/worktrees/foo"
     run "$ZG" create bar
     [ "$status" -eq 0 ]
-    [ -d "$TEST_ROOT/sep/.worktrees/bar" ]
-    [ ! -e "$TEST_ROOT/.worktrees" ]
+    [ -d "$TEST_ROOT/sep/.zweig/worktrees/bar" ]
+    [ ! -e "$TEST_ROOT/.zweig" ]
 }
 
 @test "zg create from a linked worktree of a bare repo places worktrees beside the bare repo" {
@@ -2316,7 +2342,7 @@ make_nested_dotgit_repo() {
     cd "$TEST_ROOT/a-dir"
     run "$ZG" create foo
     [ "$status" -eq 0 ]
-    [ -d "$TEST_ROOT/.worktrees/foo" ]
+    [ -d "$TEST_ROOT/.zweig/worktrees/foo" ]
 }
 
 # Worktrees with an initialized submodule (#38, deferred): zg keeps git's
@@ -2436,11 +2462,11 @@ make_worktree_with_submodule() {
 # #46: finalize must not claim success when the branch survives.
 @test "zg finalize --force fails and says so when it can't delete an unmerged branch" {
     make_repo
-    git worktree add -q -b wip "$REPO/.worktrees/wip"
-    git -C "$REPO/.worktrees/wip" commit -q --allow-empty -m "feat: unmerged"
+    git worktree add -q -b wip "$REPO/.zweig/worktrees/wip"
+    git -C "$REPO/.zweig/worktrees/wip" commit -q --allow-empty -m "feat: unmerged"
     run --separate-stderr "$ZG" finalize wip --force
     [ "$status" -eq 1 ]
-    [ ! -e "$REPO/.worktrees/wip" ]
+    [ ! -e "$REPO/.zweig/worktrees/wip" ]
     git show-ref --verify --quiet refs/heads/wip
     [[ "$stderr" == *"Removed worktree 'wip' but kept branch 'wip'"* ]]
     [[ "$stderr" == *"git branch -D wip"* ]]
@@ -2465,8 +2491,8 @@ make_worktree_with_submodule() {
 
 @test "zg remove merged counts a branch finalize had to keep as failed" {
     make_repo_with_origin
-    git worktree add -q -b pushed "$REPO/.worktrees/pushed"
-    git -C "$REPO/.worktrees/pushed" commit -q --allow-empty -m "feat: on origin only"
+    git worktree add -q -b pushed "$REPO/.zweig/worktrees/pushed"
+    git -C "$REPO/.zweig/worktrees/pushed" commit -q --allow-empty -m "feat: on origin only"
     # In origin/main but not in local main, and no upstream: -d refuses.
     git push -q origin pushed:main
     run --separate-stderr "$ZG" remove merged --force

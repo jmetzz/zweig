@@ -237,7 +237,7 @@ zg_helpers_load_report_worktrees() {
     # 3/3 The current worktree is the one whose top level the user is in.
     # Physical paths, so symlinked prefixes (macOS /var) can't hide a match; a
     # plain prefix test would also wrongly mark the main checkout from inside a
-    # linked worktree nested under it (e.g. .worktrees/foo).
+    # linked worktree nested under it (e.g. .zweig/worktrees/foo).
     _zg_rep_top=""
     if _zg_rep_top="$(git rev-parse --show-toplevel 2>/dev/null)"; then
         _zg_rep_top="$(cd "$_zg_rep_top" 2>/dev/null && pwd -P)" || _zg_rep_top=""

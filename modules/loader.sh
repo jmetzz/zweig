@@ -106,7 +106,13 @@ _zg_control_root="$(zg__control_root)" || _zg_root_rc=$?
 if ((_zg_wt_dir_explicit)); then
   : # explicit override wins
 elif ((_zg_root_rc == 0)); then
-  ZWEIG_WORKTREE_DIR="$_zg_control_root/.worktrees"
+  # A repo that already has a .worktrees directory (the old default) keeps it:
+  # nothing is ever moved. Any other repo uses .zweig/worktrees.
+  if [[ -d "$_zg_control_root/.worktrees" ]]; then
+    ZWEIG_WORKTREE_DIR="$_zg_control_root/.worktrees"
+  else
+    ZWEIG_WORKTREE_DIR="$_zg_control_root/.zweig/worktrees"
+  fi
 else
   ZWEIG_WORKTREE_DIR="$HOME/.worktrees"
 fi
