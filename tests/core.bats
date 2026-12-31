@@ -469,6 +469,45 @@ realdir() { (cd "$1" && pwd -P); }
     [ "$(git -C "$TEST_ROOT/elsewhere/ext" branch --show-current)" = "ext-branch" ]
 }
 
+# git refuses the re-add because a second worktree (made with git's own --force)
+# still holds the branch.
+@test "zg rebuild says the old worktree is gone and how to recover when the re-add fails" {
+    make_repo
+    git worktree add -q "$TEST_ROOT/elsewhere/holder" -b ext-branch
+    git worktree add -q --force "$REPO/.worktrees/copy" ext-branch
+    local dir
+    dir="$(realdir "$REPO/.worktrees/copy")"
+    run --separate-stderr "$ZG" rebuild copy --force
+    [ "$status" -eq 1 ]
+    [[ "$output" != *"Rebuilt"* ]]
+    [[ "$stderr" == *"Failed to re-add worktree for 'ext-branch' at $dir."* ]]
+    [[ "$stderr" == *"The old worktree was already removed; the branch is kept."* ]]
+    [[ "$stderr" == *"git worktree add \"$dir\" \"ext-branch\""* ]]
+    [ ! -e "$dir" ]
+    git show-ref --verify --quiet refs/heads/ext-branch
+}
+
+# Run from another linked worktree with its own .env, so a copy taken from the
+# current directory instead of the control root would show.
+@test "zg rebuild seeds ZWEIG_COPY_ON_CREATE entries from the control root" {
+    make_repo
+    git worktree add -q "$REPO/.worktrees/foo" -b foo
+    git worktree add -q "$TEST_ROOT/elsewhere/here" -b here
+    mkdir "$REPO/.tool"
+    echo "root" > "$REPO/.env"
+    echo "root" > "$REPO/.tool/settings"
+    echo "root" > "$REPO/unlisted"
+    echo "stale" > "$REPO/.worktrees/foo/.env"
+    echo "here" > "$TEST_ROOT/elsewhere/here/.env"
+    export ZWEIG_COPY_ON_CREATE=".env .tool"
+    cd "$TEST_ROOT/elsewhere/here"
+    run "$ZG" rebuild foo --force
+    [ "$status" -eq 0 ]
+    [ "$(cat "$REPO/.worktrees/foo/.env")" = "root" ]
+    [ "$(cat "$REPO/.worktrees/foo/.tool/settings")" = "root" ]
+    [ ! -e "$REPO/.worktrees/foo/unlisted" ]
+}
+
 @test "zg rebuild refuses a protected outside worktree without --force" {
     make_repo
     git worktree add -q "$TEST_ROOT/elsewhere/ext" -b ext-branch
@@ -513,6 +552,18 @@ make_default_branch_worktree() {
     [ -d "$REPO/.zweig/worktrees/other" ]
 }
 
+@test "zg finalize by branch name refuses an outside worktree holding the default branch without --force" {
+    make_repo
+    git checkout -q -b dev
+    git worktree add -q "$TEST_ROOT/elsewhere/ext" main
+    run --separate-stderr bash -c 'echo y | "$1" finalize main' _ "$ZG"
+    [ "$status" -eq 1 ]
+    [ -z "$output" ]
+    [[ "$stderr" == *"'main' is protected. Use --force to override."* ]]
+    [ -d "$TEST_ROOT/elsewhere/ext" ]
+    git show-ref --verify --quiet refs/heads/main
+}
+
 @test "zg remove refuses a directory holding the default branch without --force" {
     make_default_branch_worktree
     run --separate-stderr bash -c 'echo y | "$1" remove other' _ "$ZG"
@@ -543,6 +594,20 @@ make_default_branch_worktree() {
     [ -d "$REPO/.zweig/worktrees/broken" ]
 }
 
+@test "zg rebuild and finalize refuse a worktree whose branch can't be read, even with --force" {
+    make_repo
+    git worktree add -q "$REPO/.worktrees/broken" -b broken
+    echo "gitdir: $TEST_ROOT/nonexistent" > "$REPO/.worktrees/broken/.git"
+    local cmd
+    for cmd in rebuild finalize; do
+        run --separate-stderr "$ZG" "$cmd" broken --force
+        [ "$status" -eq 1 ]
+        [[ "$stderr" == *"Cannot read the branch checked out in "*"/.worktrees/broken."* ]]
+        [ -d "$REPO/.worktrees/broken" ]
+        git show-ref --verify --quiet refs/heads/broken
+    done
+}
+
 @test "zg remove removes a detached worktree without --force" {
     make_repo
     git worktree add -q --detach "$REPO/.zweig/worktrees/detached"
@@ -564,6 +629,14 @@ make_default_branch_worktree() {
     run "$ZG" remove other --force
     [ "$status" -eq 0 ]
     [ ! -e "$REPO/.zweig/worktrees/other" ]
+    git show-ref --verify --quiet refs/heads/main
+}
+
+@test "zg remove accepts --force before the name of a directory holding the default branch" {
+    make_default_branch_worktree
+    run "$ZG" remove --force other
+    [ "$status" -eq 0 ]
+    [ ! -e "$REPO/.worktrees/other" ]
     git show-ref --verify --quiet refs/heads/main
 }
 
@@ -1536,7 +1609,7 @@ col_of() { local prefix="${1%%"$2"*}"; echo "${#prefix}"; }
 @test "zg list rejects an unknown flag or extra arguments with usage on stderr" {
     make_repo
     local args
-    for args in "--bogus" "-d extra"; do
+    for args in "--bogus" "-d extra" "-d -d"; do
         # shellcheck disable=SC2086
         run --separate-stderr "$ZG" list $args
         [ "$status" -ne 0 ]
@@ -1632,6 +1705,25 @@ col_of() { local prefix="${1%%"$2"*}"; echo "${#prefix}"; }
     [ "$output" = "$(printf '%s\n' "  alpha" "* zeta")" ]
 }
 
+@test "zg list marks no row when run outside any work tree" {
+    make_repo
+    git worktree add -q -b ext "$TEST_ROOT/elsewhere/ext"
+    git clone -q --bare "$REPO" "$TEST_ROOT/bare.git"
+    git -C "$TEST_ROOT/bare.git" worktree add -q "$TEST_ROOT/elsewhere/linked" ext
+    cd "$TEST_ROOT/bare.git"
+    run "$ZG" list
+    [ "$status" -eq 0 ]
+    [ "$output" = "  ext" ]
+    # Inside a normal repo's git dir: also no work tree.
+    cd "$REPO/.git"
+    run "$ZG" list
+    [ "$status" -eq 0 ]
+    [ "${#lines[@]}" -eq 2 ]
+    [[ "$output" == *"  main"* ]]
+    [[ "$output" == *"  ext"* ]]
+    [[ "$output" != *"*"* ]]
+}
+
 @test "zg list and list -d warn about a missing directory and keep the other rows" {
     make_repo
     git worktree add -q -b gone "$TEST_ROOT/elsewhere/gone"
@@ -1681,6 +1773,55 @@ col_of() { local prefix="${1%%"$2"*}"; echo "${#prefix}"; }
     [[ "$stderr" == *"Could not count ahead/behind for: main, busy"* ]]
 }
 
+@test "zg status keeps its columns aligned when ? shares the ahead column with a two-digit count" {
+    make_repo_with_origin
+    git worktree add -q -b busy "$TEST_ROOT/busy"
+    local n row down_col
+    for n in 1 2 3 4 5 6 7 8 9 10; do git -C "$TEST_ROOT/busy" commit -q --allow-empty -m "feat: $n"; done
+    # An unborn branch has no commit to count from.
+    git worktree add -q -b unborn "$TEST_ROOT/unborn"
+    git -C "$TEST_ROOT/unborn" symbolic-ref HEAD refs/heads/not-yet
+    run --separate-stderr "$ZG" status
+    [ "$status" -eq 0 ]
+    [ "${#lines[@]}" -eq 4 ]
+    [[ "${lines[2]}" == "  busy "*"↑10 ↓0" ]]
+    [[ "${lines[3]}" == "  not-yet "*"↑?  ↓?" ]]
+    down_col="$(col_of "${lines[1]}" "↓")"
+    for row in "${lines[@]:2}"; do [ "$(col_of "$row" "↓")" -eq "$down_col" ]; done
+}
+
+# Deletes the commit object below a branch's tip. git can't count commits whose
+# history has that hole, but tolerates it on the side being excluded, so only
+# one of ahead/behind fails. origin/main is set by hand, with no origin remote,
+# so status doesn't fetch (which could restore the object or fail).
+make_repo_with_history_hole() {
+    make_repo
+    git worktree add -q -b holed "$TEST_ROOT/holed"
+    git -C "$TEST_ROOT/holed" commit -q --allow-empty -m "feat: lost"
+    git -C "$TEST_ROOT/holed" commit -q --allow-empty -m "feat: tip"
+    local lost
+    lost="$(git rev-parse holed~1)"
+    rm -f "$REPO/.git/objects/${lost:0:2}/${lost:2}"
+}
+
+@test "zg status shows ? only for ahead when just the worktree's own history can't be read" {
+    make_repo_with_history_hole
+    git update-ref refs/remotes/origin/main main
+    run --separate-stderr "$ZG" status
+    [ "$status" -eq 0 ]
+    [[ "${lines[-1]}" =~ ^"  holed  ↑? ↓"[0-9]+$ ]]
+    [[ "$stderr" == *"Could not count ahead/behind for: holed ("* ]]
+}
+
+@test "zg status shows ? only for behind when just origin's history can't be read" {
+    make_repo_with_history_hole
+    git update-ref refs/remotes/origin/main holed
+    run --separate-stderr "$ZG" status
+    [ "$status" -eq 0 ]
+    [[ "${lines[-2]}" =~ ^"* main   ↑"[0-9]+" ↓?"$ ]]
+    [[ "$stderr" == *"Could not count ahead/behind for: main ("* ]]
+}
+
 @test "zg create from a subfolder of the main checkout uses the repo's worktree dir" {
     make_repo
     mkdir -p "$REPO/docs/deep"
@@ -1690,6 +1831,49 @@ col_of() { local prefix="${1%%"$2"*}"; echo "${#prefix}"; }
     [[ "$stderr" != *"No such file or directory"* ]]
     [ -d "$REPO/.zweig/worktrees/bar" ]
     [ ! -e "$HOME/.worktrees" ]
+}
+
+# The directory name differs from the branch, so it is only found through the
+# worktree dir, and so only if the control root was resolved correctly. The last
+# link sits in another repo, two levels down like docs/deep: following git's
+# relative "../../.git" from the logical path would land in that other repo.
+@test "zg switch finds a worktree by directory name from a subfolder, also through a symlink" {
+    make_repo
+    git worktree add -q "$REPO/.worktrees/custom-dir" -b other-branch
+    mkdir -p "$REPO/docs/deep"
+    ln -s "$REPO" "$TEST_ROOT/repo-link"
+    git init -q "$TEST_ROOT/decoy"
+    mkdir "$TEST_ROOT/decoy/sub"
+    ln -s "$REPO/docs/deep" "$TEST_ROOT/decoy/sub/deep-link"
+    local where
+    for where in "$REPO/docs/deep" "$TEST_ROOT/repo-link/docs/deep" "$TEST_ROOT/decoy/sub/deep-link"; do
+        cd "$where"
+        run "$ZG" switch custom-dir
+        [ "$status" -eq 0 ]
+        [[ "$output" == *"Path: $(realdir "$REPO/.worktrees/custom-dir")"* ]]
+    done
+}
+
+# A bare repo's own directory has no work tree, so no control root either.
+@test "zg create, switch and select from a bare repository fail cleanly and create nothing" {
+    make_repo
+    git clone -q --bare "$REPO" "$TEST_ROOT/bare.git"
+    stub_fzf
+    cd "$TEST_ROOT/bare.git"
+    run "$ZG" create foo
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"must be run in a work tree"* ]]
+    [[ "$output" != *"Created"* ]]
+    run "$ZG" switch foo
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Worktree or branch 'foo' not found."* ]]
+    run "$ZG" select
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"No worktrees found"* ]]
+    [ -z "$(git branch --list foo)" ]
+    [ ! -e "$HOME/.worktrees" ]
+    [ ! -e "$TEST_ROOT/.worktrees" ]
+    [ ! -e "$TEST_ROOT/bare.git/.worktrees" ]
 }
 
 # Runs a script in a fresh <shell> with bin/ on PATH and the shim sourced.
@@ -2137,6 +2321,19 @@ STUB
     [[ "$output" == *"Operation cancelled."* ]]
     [ -d "$TEST_ROOT/elsewhere/done" ]
     git show-ref --verify --quiet refs/heads/done
+}
+
+@test "zg remove merged keeps every merged worktree when the prompt is declined" {
+    make_repo_with_origin
+    local name
+    for name in one two three; do git worktree add -q -b "$name" "$TEST_ROOT/elsewhere/$name"; done
+    run bash -c 'echo n | "$1" remove merged' _ "$ZG"
+    [ "$status" -eq 1 ]
+    for name in one two three; do
+        [[ "$output" == *"  $name"* ]]
+        [ -d "$TEST_ROOT/elsewhere/$name" ]
+        git show-ref --verify --quiet "refs/heads/$name"
+    done
 }
 
 @test "zg remove merged does not prompt and exits 0 when nothing is merged" {
