@@ -2620,6 +2620,25 @@ make_worktree_with_submodule() {
     [[ "$stderr" == *"Missing branch name"* ]]
 }
 
+# #50: a bare $1 under set -u would abort with "unbound variable" instead.
+@test "zg commands without their required argument fail with the error on stderr only" {
+    make_repo_with_origin
+    local cmd
+    for cmd in create "create from" switch path remove "remove --force" rebuild protect unprotect; do
+        echo "command: zg $cmd"
+        # shellcheck disable=SC2086
+        run --separate-stderr "$ZG" $cmd
+        [ "$status" -eq 1 ]
+        [ -z "$output" ]
+        [[ "$stderr" == *"Missing "*"name"* ]]
+    done
+    # Without an argument sync uses its default scope, so only an empty name is missing.
+    run --separate-stderr "$ZG" sync ""
+    [ "$status" -eq 1 ]
+    [ -z "$output" ]
+    [[ "$stderr" == *"Missing worktree name"* ]]
+}
+
 # --- .worktreeinclude ---
 # Worktree paths come from `zg path`, so these don't depend on the default location.
 
