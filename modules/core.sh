@@ -63,10 +63,12 @@ zg_core_list() {
 
 # --- Create new branch and worktree from default branch (robust base selection) ---
 zg_core_create() {
-  local wtree="$1"
+  # ${1:-} here and below: under set -u a bare $1 would abort before the
+  # missing-argument message.
+  local wtree="${1:-}"
 
   # Validate input
-  [[ -n "$wtree" ]] || { echo "❌ Missing branch/worktree name."; return 1; }
+  [[ -n "$wtree" ]] || { echo "❌ Missing branch/worktree name." >&2; return 1; }
   git check-ref-format --branch "$wtree" >/dev/null 2>&1 || { echo "❌ Invalid branch name: $wtree"; return 1; }
 
   zg_helpers_is_protected "$wtree" && { echo "❌ Name is protected: $wtree" >&2; return 1; }
@@ -126,10 +128,10 @@ zg_core_create() {
 
 # --- Create worktree from existing branch ---
 zg_core_create_from() {
-    local branch="$1"
+    local branch="${1:-}"
 
     if [[ -z "$branch" ]]; then
-        echo "❌ Error: Missing branch name"
+        echo "❌ Error: Missing branch name" >&2
         return 1
     fi
 
@@ -184,10 +186,10 @@ zg_core_create_from() {
 
 # --- Switch to worktree ---
 zg_core_switch() {
-    local target="$1"
+    local target="${1:-}"
 
     if [[ -z "$target" ]]; then
-        echo "❌ Error: Missing worktree or branch name"
+        echo "❌ Error: Missing worktree or branch name" >&2
         return 1
     fi
 
@@ -202,8 +204,8 @@ zg_core_switch() {
 
 # Resolve worktree directory from name or branch (prints path)
 zg_core_path() {
-    local target="$1"
-    [[ -n "$target" ]] || { echo "❌ Missing worktree or branch name" >&2; return 2; }
+    local target="${1:-}"
+    [[ -n "$target" ]] || { echo "❌ Missing worktree or branch name" >&2; return 1; }
 
     if ! zg_helpers_resolve_worktree "$target"; then
         zg_helpers_report_worktree_not_found "$target"
@@ -213,11 +215,11 @@ zg_core_path() {
 
 # --- Remove worktree (keep branch) ---
 zg_core_remove() {
-    local wtree="$1"
+    local wtree="${1:-}"
     local force="false"
 
     if [[ -z "$wtree" ]]; then
-        echo "❌ Error: Missing worktree name"
+        echo "❌ Error: Missing worktree name" >&2
         return 1
     fi
 
@@ -231,7 +233,7 @@ zg_core_remove() {
     fi
 
     if [[ "$wtree" == "--force" || -z "$wtree" ]]; then
-        echo "❌ Error: Missing worktree name"
+        echo "❌ Error: Missing worktree name" >&2
         return 1
     fi
 
@@ -414,11 +416,11 @@ zg_core_remove_merged() {
 
 # --- Rebuild worktree (remove then re-add the same branch at the same path) ---
 zg_core_rebuild() {
-    local wtree="$1"
+    local wtree="${1:-}"
     local force="false"
 
     if [[ -z "$wtree" ]]; then
-        echo "❌ Error: Missing worktree name"
+        echo "❌ Error: Missing worktree name" >&2
         return 1
     fi
     [[ ${2:-} == "--force" ]] && force="true"
@@ -457,7 +459,6 @@ zg_core_rebuild() {
 
 # --- Finalize branch after merge ---
 zg_core_finalize() {
-  # ${1:-}: under set -u a bare $1 would abort before the missing-name message.
   local target="${1:-}"
   local force="false"
 
