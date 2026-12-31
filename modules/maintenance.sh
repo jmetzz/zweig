@@ -174,6 +174,11 @@ zg_maintenance_sync() {
     else
         sub_command="${ZWEIG_DEFAULT_SYNC_SCOPE:-current}"
     fi
+    # Checked before the fetch, whose own output or failure would hide it.
+    if [[ -z "$sub_command" ]]; then
+        echo "❌ Error: Missing worktree name for sync." >&2
+        return 1
+    fi
 
     zg_helpers_fetch_origin || return 1
 
@@ -261,10 +266,6 @@ zg_maintenance_sync_tree() {
     local wtree="$1"
     local sync_branch="${2:-$ZWEIG_DEFAULT_BRANCH}"
 
-    if [[ -z "$wtree" ]]; then
-        echo "❌ Error: Missing worktree name for sync." >&2
-        return 1
-    fi
     local wdir
     if ! wdir="$(zg_helpers_resolve_worktree "$wtree")"; then
         zg_helpers_report_worktree_not_found "$wtree"; return 1

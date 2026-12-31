@@ -2632,7 +2632,9 @@ make_worktree_with_submodule() {
         [ -z "$output" ]
         [[ "$stderr" == *"Missing "*"name"* ]]
     done
-    # Without an argument sync uses its default scope, so only an empty name is missing.
+    # Without an argument sync uses its default scope, so only an empty name is
+    # missing. It must be reported before the fetch, which would fail here.
+    git remote set-url origin "$TEST_ROOT/missing"
     run --separate-stderr "$ZG" sync ""
     [ "$status" -eq 1 ]
     [ -z "$output" ]
