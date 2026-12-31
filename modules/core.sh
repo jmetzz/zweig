@@ -284,6 +284,59 @@ zg_core_remove() {
 
 
 
+# --- Decide whether remove merged may remove a worktree ---
+# Usage: zg_core__merged_candidate <branch> <dir> <base>
+# The one place for the eligibility rules: the list shown before the prompt and
+# the sweep both call it. Returns 0 if the worktree can be removed, 1 if it is to
+# be skipped, 2 if its name resolves to another worktree (counts as a failure).
+# Prints why not, except for a branch that just isn't merged.
+zg_core__merged_candidate() {
+    local branch="$1" dir="$2" base="$3" sm_status target target_real="" dir_real
+
+    # A detached worktree has no branch to test for being merged.
+    if [[ -z "$branch" ]]; then
+        echo "⏭️  Skipping detached worktree: $(basename "$dir") ($dir)"
+        return 1
+    fi
+    if zg_helpers_dir_is_protected "$branch" "$dir"; then
+        echo "🛡️  Skipping protected: $branch"
+        return 1
+    fi
+    git merge-base --is-ancestor "refs/heads/$branch" "$base" || return 1
+
+    # finalize --force skips the dirty and in-progress guards, and the sweep
+    # reaches worktrees other tools made (a fresh branch with no commits counts
+    # as merged), so never hand it one holding work.
+    if zg_helpers_worktree_busy "$dir"; then
+        echo "⏭️  Skipping $branch: uncommitted work or a merge/rebase in progress, or git can't read it ($dir). Finalize it by hand: zg finalize $branch"
+        return 1
+    fi
+    # git refuses to remove a worktree with an initialized submodule; forcing
+    # deletes the submodule's git dir with any unpushed commits or stashes, and
+    # the busy check above can't see those (#38). If git can't list the
+    # submodules, skip too rather than risk that.
+    if ! sm_status="$(git -C "$dir" submodule status 2>/dev/null)"; then
+        echo "⏭️  Skipping $branch: git can't read its submodules ($dir). Check them, then: zg remove $branch --force"
+        return 1
+    fi
+    if printf '%s' "$sm_status" | grep -qv '^-'; then
+        echo "⏭️  Skipping $branch: it has an initialized submodule, which removing would discard with any unpushed commits or stashes ($dir). If that's fine: zg remove $branch --force"
+        return 1
+    fi
+    # finalize resolves by name, and a directory named after the branch wins
+    # (ADR 0001). If that is a different worktree, finalizing would force-remove
+    # the wrong one, so leave this branch for the user. Physical paths, so
+    # symlinked prefixes (macOS /var) still match. A cd failure (the directory
+    # vanished meanwhile) just means no match.
+    target="$(zg_helpers_resolve_worktree "$branch")" || target=""
+    if [[ -n "$target" ]]; then target_real="$(cd "$target" 2>/dev/null && pwd -P)" || target_real=""; fi
+    dir_real="$(cd "$dir" 2>/dev/null && pwd -P)" || dir_real="$dir"
+    if [[ "$target_real" != "$dir_real" ]]; then
+        echo "❌ Not finalizing $branch: its name resolves to ${target:-nothing}, not $dir." >&2
+        return 2
+    fi
+}
+
 # --- Remove worktrees whose branches are merged into the default branch ---
 zg_core_remove_merged() {
     local force="false"
@@ -293,95 +346,60 @@ zg_core_remove_merged() {
     zg_helpers_fetch_origin || return 1
     local base="origin/$ZWEIG_DEFAULT_BRANCH"
 
-    local branches dirs i branch dir target target_real dir_real sm_status rc=0
+    local branches dirs i branch dir verdict rc=0
     # A worktree with a missing directory is only warned about (rc 2): there is
     # nothing on disk to remove, and `zg prune metadata` cleans it up.
     zg_helpers_load_worktrees branches dirs || rc=$?
     [[ $rc -ne 1 ]] || return 1
 
-    # One confirmation when not forced, and only if something is merged: list
+    echo "🧹 Checking for worktrees merged into $base ..."
+
+    # One confirmation when not forced, and only if something can be removed: list
     # the candidates first so a no-op run never prompts (or fails when declined).
+    # Quiet: the sweep below re-checks everything and gives the reasons.
+    local listed=()
     if [[ "$force" == "false" ]]; then
-        local candidates=()
         for ((i = 0; i < ${#dirs[@]}; i++)); do
-            branch="${branches[i]}" dir="${dirs[i]}"
-            [[ -n "$branch" ]] || continue
-            zg_helpers_dir_is_protected "$branch" "$dir" && continue
-            git merge-base --is-ancestor "refs/heads/$branch" "$base" && candidates+=("$branch")
+            if zg_core__merged_candidate "${branches[i]}" "${dirs[i]}" "$base" >/dev/null 2>&1; then
+                listed[i]="${branches[i]}"
+            fi
         done
-        if [[ ${#candidates[@]} -eq 0 ]]; then
-            echo "No worktrees merged into $base; nothing to remove."
-            [[ $rc -ne 2 ]] || echo "⚠️ Worktrees with a missing directory were not checked (see warnings above)." >&2
-            return 0
+        if [[ ${#listed[@]} -eq 0 ]]; then
+            echo "No removable worktrees merged into $base; nothing to remove."
+        else
+            echo "Worktrees merged into $base:"
+            printf '  %s\n' "${listed[@]}"
+            if ! read -p "Remove ALL merged worktrees? (y/N): " -n 1 -r; then
+                echo; echo "Operation cancelled."; return 1
+            fi
+            echo
+            [[ "$REPLY" =~ ^[Yy]$ ]] || { echo "Operation cancelled."; return 1; }
         fi
-        echo "Worktrees merged into $base (skipped at removal if they hold uncommitted work, a merge/rebase in progress, a submodule, or a name that resolves elsewhere):"
-        printf '  %s\n' "${candidates[@]}"
-        if ! read -p "Remove ALL merged worktrees? (y/N): " -n 1 -r; then
-            echo; echo "Operation cancelled."; return 1
-        fi
-        echo
-        [[ "$REPLY" =~ ^[Yy]$ ]] || { echo "Operation cancelled."; return 1; }
     fi
 
     local removed=0 skipped=0 failed=0
 
-    echo "🧹 Checking for worktrees merged into $base ..."
     for ((i = 0; i < ${#dirs[@]}; i++)); do
-        branch="${branches[i]}" dir="${dirs[i]}"
-
-        # A detached worktree has no branch to test for being merged.
-        if [[ -z "$branch" ]]; then
-            echo "⏭️  Skipping detached worktree: $(basename "$dir") ($dir)"
+        branch="${branches[i]}" dir="${dirs[i]}" verdict=0
+        zg_core__merged_candidate "$branch" "$dir" "$base" || verdict=$?
+        case $verdict in
+            0) ;;
+            1) skipped=$((skipped + 1)); continue ;;
+            *) failed=$((failed + 1)); continue ;;
+        esac
+        # Things may have changed since the list was shown: never remove a
+        # worktree the user wasn't asked about.
+        if [[ "$force" == "false" && -z "${listed[i]:-}" ]]; then
+            echo "⏭️  Skipping $branch: it only became removable after the check above. Run zg remove merged again."
             skipped=$((skipped + 1)); continue
         fi
-
-        if zg_helpers_dir_is_protected "$branch" "$dir"; then
-            echo "🛡️  Skipping protected: $branch"; skipped=$((skipped + 1)); continue
-        fi
-
-        # Consider only branches that are fully merged into the default branch
-        if git merge-base --is-ancestor "refs/heads/$branch" "$base"; then
-            # finalize --force skips the dirty and in-progress guards, and this
-            # sweep reaches worktrees other tools made (a fresh branch with no
-            # commits counts as merged), so never hand it one holding work.
-            if zg_helpers_worktree_busy "$dir"; then
-                echo "⏭️  Skipping $branch: uncommitted work or a merge/rebase in progress, or git can't read it ($dir). Finalize it by hand: zg finalize $branch"
-                skipped=$((skipped + 1)); continue
-            fi
-            # git refuses to remove a worktree with an initialized submodule;
-            # forcing deletes the submodule's git dir with any unpushed commits
-            # or stashes, and the busy check above can't see those (#38). If git
-            # can't list the submodules, skip too rather than risk that.
-            if ! sm_status="$(git -C "$dir" submodule status 2>/dev/null)"; then
-                echo "⏭️  Skipping $branch: git can't read its submodules ($dir). Check them, then: zg remove $branch --force"
-                skipped=$((skipped + 1)); continue
-            fi
-            if printf '%s' "$sm_status" | grep -qv '^-'; then
-                echo "⏭️  Skipping $branch: it has an initialized submodule, which removing would discard with any unpushed commits or stashes ($dir). If that's fine: zg remove $branch --force"
-                skipped=$((skipped + 1)); continue
-            fi
-            # finalize resolves by name, and a directory named after the branch
-            # wins (ADR 0001). If that is a different worktree, finalizing would
-            # force-remove the wrong one, so leave this branch for the user.
-            # Physical paths, so symlinked prefixes (macOS /var) still match.
-            target="$(zg_helpers_resolve_worktree "$branch")" || target=""
-            target_real="" dir_real="$(cd "$dir" && pwd -P)"
-            # A cd failure (the directory vanished meanwhile) just means no match.
-            if [[ -n "$target" ]]; then target_real="$(cd "$target" 2>/dev/null && pwd -P)" || target_real=""; fi
-            if [[ "$target_real" != "$dir_real" ]]; then
-                echo "❌ Not finalizing $branch: its name resolves to ${target:-nothing}, not $dir." >&2
-                failed=$((failed + 1)); continue
-            fi
-            echo "🔥 $branch is merged into $base. Finalizing..."
-            if zg_core__finalize fetched "$branch" --force; then
-                removed=$((removed + 1))
-            else
-                # Relies on git's and finalize's messages having been printed above.
-                echo "❌ Could not fully finalize $branch (see above)" >&2
-                failed=$((failed + 1))
-            fi
+        echo "🔥 $branch is merged into $base. Finalizing..."
+        if zg_core__finalize fetched "$branch" --force; then
+            removed=$((removed + 1))
         else
-            skipped=$((skipped + 1))
+            # Relies on git's and finalize's messages having been printed above.
+            echo "❌ Could not fully finalize $branch (see above)" >&2
+            failed=$((failed + 1))
         fi
     done
 

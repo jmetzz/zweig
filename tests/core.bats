@@ -2160,6 +2160,66 @@ STUB
     [ ! -e "$TEST_ROOT/elsewhere/done" ]
 }
 
+# #58: the list shown before the prompt and the sweep apply the same rules.
+@test "zg remove merged lists exactly the worktrees it then removes" {
+    make_repo_with_origin
+    make_worktree_with_submodule sm
+    git push -q origin main   # so sm counts as merged into origin/main
+    local name
+    for name in done also-done dirty keep wip; do
+        git worktree add -q -b "$name" "$TEST_ROOT/elsewhere/$name"
+    done
+    touch "$TEST_ROOT/elsewhere/dirty/notes.txt" "$TEST_ROOT/elsewhere/keep/.protected"
+    git -C "$TEST_ROOT/elsewhere/wip" commit -q --allow-empty -m "feat: unmerged"
+    git worktree add -q --detach "$TEST_ROOT/elsewhere/loose"
+    run bash -c 'echo y | "$1" remove merged' _ "$ZG"
+    [ "$status" -eq 0 ]
+    # Candidates are the only lines indented by exactly two spaces.
+    [ "$(grep -E '^  [^ ]' <<<"$output" | sort)" = $'  also-done\n  done' ]
+    [[ "$output" == *"removed: 2"* ]]
+    [ ! -e "$TEST_ROOT/elsewhere/done" ]
+    [ ! -e "$TEST_ROOT/elsewhere/also-done" ]
+    for name in dirty keep wip loose; do [ -d "$TEST_ROOT/elsewhere/$name" ]; done
+    [ -d "$TEST_ROOT/wt-sm/sub" ]
+}
+
+@test "zg remove merged does not prompt when every merged worktree would be skipped" {
+    make_repo_with_origin
+    git worktree add -q -b dirty "$TEST_ROOT/elsewhere/dirty"
+    touch "$TEST_ROOT/elsewhere/dirty/notes.txt"
+    run bash -c '"$1" remove merged </dev/null' _ "$ZG"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"nothing to remove"* ]]
+    [[ "$output" == *"Skipping dirty: uncommitted work"* ]]
+    [ -f "$TEST_ROOT/elsewhere/dirty/notes.txt" ]
+}
+
+@test "zg remove merged does not prompt but fails when the only merged branch's name is shadowed" {
+    make_repo_with_origin
+    git worktree add -q -b other "$REPO/.worktrees/done"
+    git -C "$REPO/.worktrees/done" commit -q --allow-empty -m "feat: unmerged"
+    git worktree add -q -b done "$TEST_ROOT/elsewhere/done"
+    run --separate-stderr bash -c '"$1" remove merged </dev/null' _ "$ZG"
+    [ "$status" -eq 1 ]
+    [[ "$output" != *"Operation cancelled."* ]]
+    [[ "$stderr" == *"Not finalizing done: its name resolves to"* ]]
+    [ -d "$TEST_ROOT/elsewhere/done" ]
+}
+
+@test "zg remove merged keeps a worktree that only became removable after the list was shown" {
+    make_repo_with_origin
+    # .worktrees/done (branch "other") shadows branch "done", so only "other" is
+    # listed. The sweep removes it first (git lists worktrees by path), which
+    # frees the name "done"; the user never confirmed that one.
+    git worktree add -q -b other "$REPO/.worktrees/done"
+    git worktree add -q -b done "$TEST_ROOT/zz/done"
+    run bash -c 'echo y | "$1" remove merged' _ "$ZG"
+    [ "$status" -eq 0 ]
+    [ ! -e "$REPO/.worktrees/done" ]
+    [[ "$output" == *"Skipping done: it only became removable"* ]]
+    [ -d "$TEST_ROOT/zz/done" ]
+}
+
 @test "zg remove merged does not prompt when the only merged worktree is protected" {
     make_repo_with_origin
     git worktree add -q -b done "$TEST_ROOT/elsewhere/done"
