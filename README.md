@@ -198,7 +198,7 @@ Here are some examples of conversational API usage:
   zg create -s my-feature
   ```
 
-- In scripts, `remove`, `remove merged`, `finalize`, `rebuild` and `prune trees` ask for confirmation unless given `--force`. `remove merged` lists the worktrees it will remove before asking, and when there are none (nothing merged, or every merged one has to be skipped) it says so without asking and exits 0, or 1 if a merged one can't be removed (you are inside it, it is locked, or its branch's name resolves to another worktree). Declining, or having no input to answer with, cancels the command with exit status 1, the same status as an error:
+- In scripts, `remove`, `remove merged`, `finalize`, `rebuild` and `prune trees` ask for confirmation unless given `--force`. `remove merged` lists the worktrees it will remove before asking, and when there are none (nothing merged, or every merged one has to be skipped) it says so without asking and exits 0, or 1 if a merged one can't be removed (you are inside it, it is locked, its `.git` file is missing, or its branch's name resolves to another worktree). Without an `origin/<default branch>` to compare with, it fails. Declining, or having no input to answer with, cancels the command with exit status 1, the same status as an error:
 
   ```bash
   zg remove my-feature --force   # no prompt

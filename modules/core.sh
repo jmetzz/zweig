@@ -292,7 +292,7 @@ zg_core_remove() {
 # failure).
 # Prints why not, except for a branch that just isn't merged.
 zg_core__merged_candidate() {
-    local branch="$1" dir="$2" base="$3" sm_status git_dir target target_real="" dir_real
+    local branch="$1" dir="$2" base="$3" sm_status git_dir nested current target target_real="" dir_real
 
     # A detached worktree has no branch to test for being merged.
     if [[ -z "$branch" ]]; then
@@ -303,7 +303,36 @@ zg_core__merged_candidate() {
         echo "🛡️  Skipping protected: $branch"
         return 1
     fi
-    git merge-base --is-ancestor "refs/heads/$branch" "$base" || return 1
+    # Full ref: a tag or local branch named origin/main would win over the short one.
+    git merge-base --is-ancestor "refs/heads/$branch" "refs/remotes/$base" || return 1
+
+    # Without its .git file, git run in there would answer for whatever repo is
+    # around it (the main checkout, for zg's own worktree dir).
+    if [[ ! -e "$dir/.git" ]]; then
+        echo "❌ Not finalizing $branch: its worktree has no .git file ($dir). Try: git worktree repair" >&2
+        return 2
+    fi
+
+    # <branch> was read before the prompt, and finalize acts on whatever is
+    # checked out now. (A worktree git can't read is left to the busy check.)
+    if current="$(git -C "$dir" branch --show-current 2>/dev/null)" && [[ "$current" != "$branch" ]]; then
+        echo "⏭️  Skipping $branch: its worktree has switched to ${current:-a detached HEAD} ($dir). Run zg remove merged again."
+        return 1
+    fi
+
+    # finalize resolves by name, and a directory named after the branch wins
+    # (ADR 0001). If that is a different worktree, finalizing would force-remove
+    # the wrong one, so leave this branch for the user. Physical paths, so
+    # symlinked prefixes (macOS /var) still match. A cd failure (the directory
+    # vanished meanwhile) just means no match. Checked before the skips below:
+    # they suggest zg commands that take the name, so would hit the wrong one too.
+    target="$(zg_helpers_resolve_worktree "$branch")" || target=""
+    if [[ -n "$target" ]]; then target_real="$(cd "$target" 2>/dev/null && pwd -P)" || target_real=""; fi
+    dir_real="$(cd "$dir" 2>/dev/null && pwd -P)" || dir_real="$dir"
+    if [[ "$target_real" != "$dir_real" ]]; then
+        echo "❌ Not finalizing $branch: its name resolves to ${target:-nothing}, not $dir." >&2
+        return 2
+    fi
 
     # finalize --force skips the dirty and in-progress guards, and the sweep
     # reaches worktrees other tools made (a fresh branch with no commits counts
@@ -312,16 +341,28 @@ zg_core__merged_candidate() {
         echo "⏭️  Skipping $branch: uncommitted work or a merge/rebase in progress, or git can't read it ($dir). Finalize it by hand: zg finalize $branch"
         return 1
     fi
+    # Removing a directory also deletes any worktree nested in it. The busy check
+    # can't see one in an ignored directory, whatever work it holds.
+    if ! nested="$(zg_helpers_nested_worktree "$dir")"; then
+        echo "⏭️  Skipping $branch: git can't list the worktrees inside it ($dir)."
+        return 1
+    fi
+    if [[ -n "$nested" ]]; then
+        echo "⏭️  Skipping $branch: another worktree is inside it ($nested). Remove or move that one first."
+        return 1
+    fi
     # git refuses to remove a worktree with an initialized submodule; forcing
     # deletes the submodule's git dir with any unpushed commits or stashes, and
     # the busy check above can't see those (#38). If git can't list the
-    # submodules, skip too rather than risk that.
+    # submodules, skip too rather than risk that. A submodule that was
+    # deinitialized, or is gone from this branch, still has its git dir in modules/.
     if ! sm_status="$(git -C "$dir" submodule status 2>/dev/null)"; then
         echo "⏭️  Skipping $branch: git can't read its submodules ($dir). Check them, then: zg remove $branch --force"
         return 1
     fi
-    if printf '%s' "$sm_status" | grep -qv '^-'; then
-        echo "⏭️  Skipping $branch: it has an initialized submodule, which removing would discard with any unpushed commits or stashes ($dir). If that's fine: zg remove $branch --force"
+    git_dir="$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)" || git_dir=""
+    if [[ -n "$git_dir" && -d "$git_dir/modules" ]] || printf '%s' "$sm_status" | grep -qv '^-'; then
+        echo "⏭️  Skipping $branch: it has an initialized submodule (or the git dir of a former one), which removing would discard with any unpushed commits or stashes ($dir). If that's fine: zg remove $branch --force"
         return 1
     fi
     # finalize refuses the worktree the user is in, and git a locked one, even
@@ -330,33 +371,34 @@ zg_core__merged_candidate() {
         echo "❌ Not finalizing $branch: you are inside its worktree ($dir). Switch away first." >&2
         return 2
     fi
-    git_dir="$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)" || git_dir=""
     if [[ -n "$git_dir" && -e "$git_dir/locked" ]]; then
         echo "❌ Not finalizing $branch: its worktree is locked. To allow it: git worktree unlock \"$dir\"" >&2
-        return 2
-    fi
-    # finalize resolves by name, and a directory named after the branch wins
-    # (ADR 0001). If that is a different worktree, finalizing would force-remove
-    # the wrong one, so leave this branch for the user. Physical paths, so
-    # symlinked prefixes (macOS /var) still match. A cd failure (the directory
-    # vanished meanwhile) just means no match.
-    target="$(zg_helpers_resolve_worktree "$branch")" || target=""
-    if [[ -n "$target" ]]; then target_real="$(cd "$target" 2>/dev/null && pwd -P)" || target_real=""; fi
-    dir_real="$(cd "$dir" 2>/dev/null && pwd -P)" || dir_real="$dir"
-    if [[ "$target_real" != "$dir_real" ]]; then
-        echo "❌ Not finalizing $branch: its name resolves to ${target:-nothing}, not $dir." >&2
         return 2
     fi
 }
 
 # --- Remove worktrees whose branches are merged into the default branch ---
 zg_core_remove_merged() {
-    local force="false"
-    [[ "${1:-}" == "--force" ]] && force="true"
+    local force="false" arg
+
+    # As in prune trees: an ignored argument (say --dry-run) would mislead.
+    for arg in "$@"; do
+        if [[ "$arg" == "--force" && "$force" == "false" ]]; then
+            force="true"
+        else
+            echo "❌ Error: Unknown argument: $arg (usage: zg remove merged [--force])" >&2
+            return 1
+        fi
+    done
 
     # Fresh remote info
     zg_helpers_fetch_origin || return 1
     local base="origin/$ZWEIG_DEFAULT_BRANCH"
+    # Without it no branch can be tested, which must not read as "none merged".
+    if ! git rev-parse --verify --quiet "refs/remotes/$base^{commit}" >/dev/null; then
+        echo "❌ Error: $base not found; can't tell which branches are merged." >&2
+        return 1
+    fi
 
     local branches dirs i branch dir verdict rc=0
     # A worktree with a missing directory is only warned about (rc 2): there is
@@ -406,7 +448,7 @@ zg_core_remove_merged() {
             skipped=$((skipped + 1)); continue
         fi
         echo "🔥 $branch is merged into $base. Finalizing..."
-        if zg_core__finalize fetched "$branch" --force; then
+        if zg_core__finalize "$base" "$branch" --force; then
             removed=$((removed + 1))
         else
             # Relies on git's and finalize's messages having been printed above.
@@ -469,14 +511,16 @@ zg_core_rebuild() {
 
 # --- Finalize branch after merge ---
 zg_core_finalize() {
-  zg_core__finalize fetch "$@"
+  zg_core__finalize "" "$@"
 }
 
-# Internal (not a command): finalize for callers that may have fetched already.
-# Usage: zg_core__finalize <fetch|fetched> <branch> [--force]
-# "fetched" skips the fetch, so a bulk sweep fetches origin once, not per branch.
+# Internal (not a command): finalize, also for callers that fetched already.
+# Usage: zg_core__finalize <merged-base|""> <branch> [--force]
+# A merged-base (origin/<default>, just fetched) skips the fetch, so a bulk sweep
+# fetches origin once, and lets a branch fully contained in it be deleted even if
+# the local default branch is behind.
 zg_core__finalize() {
-  local fetch_mode="$1"; shift
+  local merged_base="$1"; shift
   local target="${1:-}"
   local force="false"
 
@@ -548,7 +592,7 @@ zg_core__finalize() {
 
   # Fresh remote info, only when a branch will be deleted. Done before the
   # worktree is removed so a failed fetch changes nothing.
-  if [[ "$delete_branch" == "true" && "$fetch_mode" != "fetched" ]]; then
+  if [[ "$delete_branch" == "true" && -z "$merged_base" ]]; then
     zg_helpers_fetch_origin || return 1
   fi
 
@@ -566,7 +610,14 @@ zg_core__finalize() {
     # another worktree, ...) and prints its own error first. Any worktree was
     # removed above, so report a partial finalize and fail rather than claim
     # success.
-    if ! git branch -d "$branch"; then
+    # -d compares with the upstream or the current HEAD, so it refuses a branch
+    # merged on origin when the local default branch is behind. Use -D only if
+    # the branch has no commit that merged_base lacks, checked at the last moment.
+    local delete_flag="-d"
+    if [[ -n "$merged_base" ]] && git merge-base --is-ancestor "refs/heads/$branch" "refs/remotes/$merged_base"; then
+      delete_flag="-D"
+    fi
+    if ! git branch "$delete_flag" "$branch"; then
       if [[ -n "$dir" ]]; then
         echo "⚠️ Removed worktree '$target' but kept branch '$branch': git refused to delete it (see above). If it is only unmerged: git branch -D $branch" >&2
       else

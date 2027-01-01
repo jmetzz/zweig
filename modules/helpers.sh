@@ -92,6 +92,32 @@ zg_helpers_branch_worktree_path() {
     return 1
 }
 
+# --- Print the first worktree that lives inside another one's directory ---
+# Usage: zg_helpers_nested_worktree <dir>   (<dir> as git lists it)
+# Prints nothing when there is none; one whose directory is missing doesn't
+# count. Returns 1 if git can't list worktrees.
+# Compares directories (-ef), not path text: git can list the two under different
+# spellings (a symlinked parent, or other case on a case-insensitive disk).
+zg_helpers_nested_worktree() {
+    local dir="$1" listing line parent
+    listing="$(zg_helpers_list_worktrees --all)" || return 1
+    # Only line_path is needed here.
+    # shellcheck disable=SC2034
+    local line_branch line_head line_path
+    while IFS= read -r line; do
+        zg_helpers_split_worktree_line "$line" line_branch line_head line_path
+        [[ -d "$line_path" ]] || continue
+        parent="$(cd "$line_path" 2>/dev/null && pwd -P)" || parent="$line_path"
+        while [[ "$parent" == /*/* ]]; do
+            parent="${parent%/*}"
+            if [[ "$parent" -ef "$dir" ]]; then
+                printf '%s\n' "$line_path"
+                return 0
+            fi
+        done
+    done <<<"$listing"
+}
+
 # --- Split a zg_helpers_list_worktrees line into named variables ---
 # Usage: zg_helpers_split_worktree_line <line> <branch-var> <head-var> <path-var>
 zg_helpers_split_worktree_line() {
@@ -302,14 +328,15 @@ zg_helpers_ensure_branch_free() {
 }
 
 # --- True if a worktree has uncommitted work or a git operation in progress ---
-# Uncommitted work includes untracked files (ignored ones are not counted).
+# Uncommitted work includes untracked files (ignored ones are not counted), even
+# if the user's status.showUntrackedFiles hides them.
 # Operations: merge, cherry-pick, revert or rebase. If git can't read the
 # worktree at all, it also counts as busy: callers use this to decide what is
 # safe to force-remove, so unknown state must err on the side of keeping it.
 zg_helpers_worktree_busy() {
     local dir="$1" gitdir
     local status
-    status="$(git -C "$dir" status --porcelain --ignore-submodules 2>/dev/null)" || return 0
+    status="$(git -C "$dir" status --porcelain --untracked-files=normal --ignore-submodules 2>/dev/null)" || return 0
     [[ -z "$status" ]] || return 0
     gitdir="$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)" || return 0
     [[ -e "$gitdir/MERGE_HEAD" || -e "$gitdir/CHERRY_PICK_HEAD" || -e "$gitdir/REVERT_HEAD" \
@@ -590,10 +617,11 @@ Worktree Core Lifecycle:
                                      (requires the shell shim; see shims/shims.sh).
   zg (remove|rm) <worktree>         Remove a worktree but keeps the branch. A protected worktree,
                                      or one holding the default branch, needs --force.
-  zg remove merged                  Remove worktrees whose branches are merged into the default branch,
-                                     wherever they live on disk; protected and detached ones, and
-                                     ones with uncommitted work, a merge/rebase in progress or an
-                                     initialized submodule, are skipped.
+  zg remove merged                  Remove worktrees, wherever they live on disk, whose branches are
+                                     merged into the default branch on origin, and delete those
+                                     branches. Protected and detached ones, and ones with
+                                     uncommitted work, a merge/rebase in progress, an
+                                     initialized submodule or another worktree inside, are skipped.
                                      Lists what it will remove and asks first (unless --force);
                                      with nothing to remove it says so and doesn't ask.
   zg (switch|cd) <worktree|branch>  Enter a worktree or switch to one by branch name.
