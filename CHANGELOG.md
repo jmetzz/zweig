@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.2.1](https://github.com/jmetzz/zweig/compare/v1.2.0...v1.2.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* cover the remaining missing-argument errors ([4931e7b](https://github.com/jmetzz/zweig/commit/4931e7b01606173021f0c2030fb8640268d56dde)), closes [#50](https://github.com/jmetzz/zweig/issues/50)
+* send missing-argument errors to stderr ([be63c3c](https://github.com/jmetzz/zweig/commit/be63c3cd0fef5db1634377e01cf0cac650bb65d3)), closes [#50](https://github.com/jmetzz/zweig/issues/50)
+* **sync:** report an empty worktree name before fetching ([3286913](https://github.com/jmetzz/zweig/commit/3286913ebc951e9f321839e16f5d9f2c4d1edede)), closes [#50](https://github.com/jmetzz/zweig/issues/50)
+
 # [1.2.0](https://github.com/jmetzz/zweig/compare/v1.1.0...v1.2.0) (2027-01-01)
 
 
