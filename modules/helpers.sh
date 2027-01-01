@@ -445,10 +445,11 @@ zg_helpers_guard_protected() {
 # With the built-in .zweig/worktrees default, also makes .zweig ignore itself:
 # its .gitignore holds "*", which covers that file too, so nothing needs
 # committing and the repo's own .gitignore is left alone. An existing file is
-# kept. A .worktrees or ZWEIG_WORKTREE_DIR directory is the user's to ignore.
+# kept, unless it is empty (left by a write that failed halfway). A .worktrees
+# or ZWEIG_WORKTREE_DIR directory is the user's to ignore.
 zg_helpers_add_worktree() {
     git worktree add "$@" || return
-    [[ -n "$_zg_state_dir" && ! -e "$_zg_state_dir/.gitignore" ]] || return 0
+    [[ -n "$_zg_state_dir" && ! -s "$_zg_state_dir/.gitignore" ]] || return 0
     echo '*' >"$_zg_state_dir/.gitignore" \
         || echo "⚠️ Could not write $_zg_state_dir/.gitignore; git will list .zweig as untracked." >&2
 }

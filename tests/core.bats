@@ -78,6 +78,15 @@ make_repo() {
     [ "$(cat "$REPO/.zweig/.gitignore")" = "worktrees/" ]
 }
 
+@test "zg create rewrites an empty .zweig/.gitignore" {
+    make_repo
+    "$ZG" create foo
+    : > "$REPO/.zweig/.gitignore"
+    "$ZG" create bar
+    [ "$(cat "$REPO/.zweig/.gitignore")" = "*" ]
+    [ -z "$(git status --porcelain)" ]
+}
+
 @test "zg create from, create from-pr and migrate also make .zweig ignore itself" {
     make_repo_with_origin
     git push -q origin main:pr-branch main:remote-only
@@ -110,6 +119,24 @@ make_repo() {
     [ "$status" -eq 0 ]
     [ -d "$REPO/.worktrees/bar" ]
     [ ! -e "$REPO/.zweig" ]
+}
+
+@test "zg create keeps using a .worktrees symlink to a directory" {
+    make_repo
+    mkdir "$TEST_ROOT/elsewhere"
+    ln -s "$TEST_ROOT/elsewhere" "$REPO/.worktrees"
+    run "$ZG" create foo
+    [ "$status" -eq 0 ]
+    [ -d "$TEST_ROOT/elsewhere/foo" ]
+    [ ! -e "$REPO/.zweig" ]
+}
+
+@test "zg create ignores a .worktrees path that is a plain file" {
+    make_repo
+    touch "$REPO/.worktrees"
+    run "$ZG" create foo
+    [ "$status" -eq 0 ]
+    [ -d "$REPO/.zweig/worktrees/foo" ]
 }
 
 @test "zg version outside a repo does not create ~/.worktrees" {
