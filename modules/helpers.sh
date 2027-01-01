@@ -526,12 +526,14 @@ zg_helpers_seed_from_include() {
 # worktree.
 zg_helpers_seed_entry() {
     local target_dir="$1" root_dir="$2" entry="$3"
-    # A listed directory may end in a slash, which would hide its real parent.
+    # Drop a listed directory's trailing slash, else ${dst%/*} below would be the
+    # directory itself instead of its parent.
     local src="$root_dir/$entry" dst="$target_dir/${entry%/}" parent="${entry%/}"
 
     [[ -e "$src" ]] || return 0
     [[ -e "$dst" || -L "$dst" ]] && return 0
 
+    # Walk up from the entry, checking each parent directory but not the entry itself.
     while [[ "$parent" == */* ]]; do
         parent="${parent%/*}"
         if [[ -L "$target_dir/$parent" ]]; then
@@ -540,7 +542,7 @@ zg_helpers_seed_entry() {
         fi
     done
 
-    # One file at a time can mean thousands of calls: only fork when needed.
+    # This can run for thousands of files: skip the mkdir process when the parent exists.
     if { [[ -d "${dst%/*}" ]] || mkdir -p "${dst%/*}"; } && cp -R "$src" "$dst"; then
         echo "📋 Copied $entry into worktree"
     else
