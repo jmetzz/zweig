@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.2.2](https://github.com/jmetzz/zweig/compare/v1.2.1...v1.2.2) (2027-01-01)
+
+
+### Bug Fixes
+
+* **remove:** close data-loss gaps in remove merged ([0496735](https://github.com/jmetzz/zweig/commit/0496735b70f87ee81bd58db7d86f57861d1ca76b)), closes [#38](https://github.com/jmetzz/zweig/issues/38) [#58](https://github.com/jmetzz/zweig/issues/58) [#88](https://github.com/jmetzz/zweig/issues/88)
+* **remove:** don't offer the current or a locked worktree in remove merged ([27bce3c](https://github.com/jmetzz/zweig/commit/27bce3c0d08ea1e4873dd8044fbb4d579e923457)), closes [#58](https://github.com/jmetzz/zweig/issues/58)
+* **remove:** list exactly what remove merged will remove ([4bddd70](https://github.com/jmetzz/zweig/commit/4bddd7031d6bd3611e2de60b4c6c85610ff52d59)), closes [#58](https://github.com/jmetzz/zweig/issues/58)
+
+
+### Performance Improvements
+
+* **remove:** fetch origin once per remove merged run ([9f4d6df](https://github.com/jmetzz/zweig/commit/9f4d6df5529126a0e403b83fd70a6fa335502236)), closes [#47](https://github.com/jmetzz/zweig/issues/47)
+
 ## [1.2.1](https://github.com/jmetzz/zweig/compare/v1.2.0...v1.2.1) (2027-01-01)
 
 
