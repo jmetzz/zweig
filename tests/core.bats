@@ -469,11 +469,52 @@ realdir() { (cd "$1" && pwd -P); }
     [ "$(git -C "$TEST_ROOT/elsewhere/ext" branch --show-current)" = "ext-branch" ]
 }
 
-# git refuses the re-add because a second worktree (made with git's own --force)
-# still holds the branch.
+# Only git's own --force puts one branch in two worktrees; git would refuse the
+# re-add, so rebuild must not remove anything first.
+@test "zg rebuild refuses when another worktree has the same branch, even with --force" {
+    make_repo
+    git worktree add -q "$TEST_ROOT/elsewhere/holder" -b ext-branch
+    git worktree add -q --force "$REPO/.worktrees/copy" ext-branch
+    touch "$REPO/.worktrees/copy/work"
+    local holder
+    holder="$(realdir "$TEST_ROOT/elsewhere/holder")"
+    run --separate-stderr "$ZG" rebuild copy --force
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"'ext-branch' is also checked out at $holder;"* ]]
+    [[ "$stderr" == *"Remove that worktree or switch it"* ]]
+    [ -e "$REPO/.worktrees/copy/work" ]
+
+    # No prompt either: there is nothing to confirm.
+    run bash -c 'echo y | "$1" rebuild copy' _ "$ZG"
+    [ "$status" -eq 1 ]
+    [ -e "$REPO/.worktrees/copy/work" ]
+
+    # The main checkout counts too.
+    git worktree add -q --force "$REPO/.worktrees/main-copy" main
+    run "$ZG" rebuild main-copy --force
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"'main' is also checked out at "* ]]
+    [ -d "$REPO/.worktrees/main-copy" ]
+
+    # Git keeps the branch reserved for a worktree whose directory is gone.
+    rm -rf "$TEST_ROOT/elsewhere/holder"
+    run "$ZG" rebuild copy --force
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Try: zg prune metadata"* ]]
+    [ -e "$REPO/.worktrees/copy/work" ]
+    "$ZG" prune metadata
+    run "$ZG" rebuild copy --force
+    [ "$status" -eq 0 ]
+    [ ! -e "$REPO/.worktrees/copy/work" ]
+}
+
+# git refuses the re-add because a second worktree is bisecting the branch; git
+# lists that one as detached, so the check before the removal can't see it.
 @test "zg rebuild says the old worktree is gone and how to recover when the re-add fails" {
     make_repo
     git worktree add -q "$TEST_ROOT/elsewhere/holder" -b ext-branch
+    git -C "$TEST_ROOT/elsewhere/holder" bisect start
+    git -C "$TEST_ROOT/elsewhere/holder" checkout -q --detach
     git worktree add -q --force "$REPO/.worktrees/copy" ext-branch
     local dir
     dir="$(realdir "$REPO/.worktrees/copy")"
@@ -3434,4 +3475,142 @@ make_bare_repo_with_worktree() {
         [[ "${lines[1]}" == "  main "* ]]
         [[ "${lines[2]}" == "  alpha "* ]]
     done
+}
+
+# Advances main on origin from another clone, so only a fetch brings it here.
+advance_origin() {
+    git clone -q -b main "$TEST_ROOT/origin.git" "$TEST_ROOT/other-clone"
+    git -C "$TEST_ROOT/other-clone" commit -q --allow-empty -m "chore: advance main"
+    git -C "$TEST_ROOT/other-clone" push -q origin main
+    ADVANCED="$(git -C "$TEST_ROOT/other-clone" rev-parse HEAD)"
+}
+
+@test "zg sync all and sync current fetch origin before rebasing" {
+    make_repo_with_origin
+    git worktree add -q -b ext "$TEST_ROOT/elsewhere/ext"
+    advance_origin
+    cd "$TEST_ROOT/elsewhere/ext"
+    run "$ZG" sync current
+    [ "$status" -eq 0 ]
+    [ "$(git rev-parse HEAD)" = "$ADVANCED" ]
+    git reset -q --hard HEAD~1
+    git update-ref refs/remotes/origin/main HEAD
+    run "$ZG" sync all
+    [ "$status" -eq 0 ]
+    [ "$(git rev-parse HEAD)" = "$ADVANCED" ]
+}
+
+@test "zg rebase only touches the current worktree when the default sync scope is all" {
+    make_repo_with_origin
+    git worktree add -q -b ext "$TEST_ROOT/elsewhere/ext"
+    git worktree add -q -b other "$TEST_ROOT/elsewhere/other"
+    advance_origin
+    cd "$TEST_ROOT/elsewhere/ext"
+    ZWEIG_DEFAULT_SYNC_SCOPE=all run "$ZG" rebase
+    [ "$status" -eq 0 ]
+    [ "$(git rev-parse HEAD)" = "$ADVANCED" ]
+    [ "$(git rev-parse other)" != "$ADVANCED" ]
+}
+
+@test "zg sync <worktree> refuses a detached worktree and leaves its HEAD alone" {
+    make_repo_with_origin
+    git worktree add -q --detach "$REPO/.zweig/worktrees/parked"
+    local before; before="$(git rev-parse HEAD)"
+    advance_origin
+    run --separate-stderr "$ZG" sync parked
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"'parked' has a detached HEAD"* ]]
+    [ "$(git -C "$REPO/.zweig/worktrees/parked" rev-parse HEAD)" = "$before" ]
+}
+
+@test "zg rebuild --force keeps a protected worktree protected" {
+    make_repo
+    git worktree add -q -b ext "$TEST_ROOT/elsewhere/ext"
+    "$ZG" protect ext
+    run "$ZG" rebuild ext --force
+    [ "$status" -eq 0 ]
+    [ -f "$TEST_ROOT/elsewhere/ext/.protected" ]
+}
+
+@test "zg remove, rebuild, finalize and prune trees refuse to delete a worktree nested in the target" {
+    make_repo_with_origin
+    git worktree add -q -b outer "$TEST_ROOT/elsewhere/outer"
+    echo "inner/" >> "$REPO/.git/info/exclude"
+    git worktree add -q -b inner "$TEST_ROOT/elsewhere/outer/inner"
+    touch "$TEST_ROOT/elsewhere/outer/inner/work"
+    git push -q -u origin outer
+    git push -q origin --delete outer
+    local args
+    for args in "remove outer" "rebuild outer" "finalize outer" "prune trees"; do
+        # shellcheck disable=SC2086
+        run --separate-stderr bash -c 'echo y | "$@"' _ "$ZG" $args
+        [ "$status" -eq 1 ]
+        [[ "$stderr" == *"Another worktree is inside 'outer'"* ]]
+        [ -e "$TEST_ROOT/elsewhere/outer/inner/work" ]
+    done
+}
+
+@test "zg migrate checks out a branch that shares its name with a tag" {
+    make_repo
+    git tag foo
+    git checkout -q -b foo
+    git commit -q --allow-empty -m "feat: foo"
+    git checkout -q main
+    run "$ZG" migrate
+    [ "$status" -eq 0 ]
+    [ "$(git -C "$REPO/.zweig/worktrees/foo" branch --show-current)" = "foo" ]
+    [ "$(git -C "$REPO/.zweig/worktrees/foo" rev-parse HEAD)" = "$(git rev-parse refs/heads/foo)" ]
+}
+
+# A branch being bisected is held by a worktree that git lists as detached.
+@test "zg migrate carries on past a branch git refuses, and fails at the end" {
+    make_repo
+    git worktree add -q -b aaa "$TEST_ROOT/elsewhere/aaa"
+    git -C "$TEST_ROOT/elsewhere/aaa" bisect start
+    git -C "$TEST_ROOT/elsewhere/aaa" checkout -q --detach
+    git branch bbb
+    run --separate-stderr "$ZG" migrate
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"Failed to migrate aaa."* ]]
+    [[ "$output" != *"Migration complete"* ]]
+    [ "$(git -C "$REPO/.zweig/worktrees/bbb" branch --show-current)" = "bbb" ]
+}
+
+@test "zg rebuild, create from and from-pr say the worktree exists when a post-checkout hook fails" {
+    make_repo_with_origin
+    git worktree add -q -b ext "$TEST_ROOT/elsewhere/ext"
+    "$ZG" protect ext
+    git branch spare
+    git push -q origin main:remote-only main:pr-branch
+    stub_gh
+    export GH_HEAD=pr-branch
+    mkdir -p .git/hooks
+    printf '#!/bin/sh\nexit 1\n' > .git/hooks/post-checkout
+    chmod +x .git/hooks/post-checkout
+    local args
+    for args in "rebuild ext --force" "create from spare" "create from remote-only" "create from-pr 42"; do
+        # shellcheck disable=SC2086
+        run --separate-stderr "$ZG" $args
+        [ "$status" -eq 1 ]
+        [[ "$stderr" == *"was created at "*"but git reported an error"* ]]
+        [[ "$stderr" != *"Failed to"* ]]
+    done
+    [ -f "$TEST_ROOT/elsewhere/ext/.protected" ]
+    [ -e "$REPO/.zweig/worktrees/spare/.git" ]
+}
+
+@test "zg list, status and main use the checkout of a repo with a separate git dir" {
+    git init -q -b main --separate-git-dir="$TEST_ROOT/gitdir" "$TEST_ROOT/checkout"
+    cd "$TEST_ROOT/checkout"
+    git commit -q --allow-empty -m "chore: init"
+    git worktree add -q -b alpha "$TEST_ROOT/elsewhere/alpha"
+    run "$ZG" list
+    [ "$status" -eq 0 ]
+    [ "$output" = "$(printf '%s\n' "* main" "  alpha")" ]
+    run --separate-stderr "$ZG" status
+    [ "$status" -eq 0 ]
+    [[ "${lines[2]}" == "* main "* ]]
+    run "$ZG" main
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Path: $(realdir "$TEST_ROOT/checkout")"* ]]
 }

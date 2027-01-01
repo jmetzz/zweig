@@ -149,6 +149,7 @@ zg_core_create_from() {
     if git show-ref --verify --quiet "refs/heads/$branch"; then
         echo "🌿 Creating worktree from local branch: $branch"
         zg_helpers_add_worktree "$ZWEIG_WORKTREE_DIR/$branch" "$branch" || {
+            ! zg_helpers_warn_if_added "$ZWEIG_WORKTREE_DIR/$branch" "$branch" || return 1
             echo "❌ Error: Failed to add worktree for local branch '$branch'." >&2
             return 1
         }
@@ -165,6 +166,7 @@ zg_core_create_from() {
             return 1
         }
         zg_helpers_add_worktree "$ZWEIG_WORKTREE_DIR/$branch" "$branch" || {
+            ! zg_helpers_warn_if_added "$ZWEIG_WORKTREE_DIR/$branch" "$branch" || return 1
             echo "❌ Error: Failed to add worktree for '$branch'." >&2
             return 1
         }
@@ -236,6 +238,7 @@ zg_core_remove() {
         # remove one whose .git link is broken either, even with --force.
         branch="$(zg_helpers_worktree_branch "$dir")" || return 1
         zg_helpers_guard_protected "$wtree" "$dir" "$branch" || return 1
+        zg_helpers_guard_nested "$wtree" "$dir" || return 1
     fi
 
     # Warn if dirty when not forced
@@ -488,6 +491,32 @@ zg_core_rebuild() {
         return 1
     fi
 
+    # git won't check a branch out twice, so the re-add would fail after the
+    # directory is gone. Two worktrees only share a branch through git's own
+    # --force. One whose directory is missing still holds its branch for git.
+    # shellcheck disable=SC2034  # line_head is not needed here
+    local listing line line_branch line_head line_path
+    if ! listing="$(zg_helpers_list_worktrees --all)"; then
+        echo "❌ Error: Could not list worktrees." >&2
+        return 1
+    fi
+    while IFS= read -r line; do
+        zg_helpers_split_worktree_line "$line" line_branch line_head line_path
+        [[ "$line_branch" == "$branch" ]] || continue
+        [[ "$line_path" != "$dir" && ! "$line_path" -ef "$dir" ]] || continue
+        echo "❌ Branch '$branch' is also checked out at $line_path; git would refuse to re-add '$wtree'." >&2
+        if [[ -d "$line_path" ]]; then
+            echo "   Remove that worktree or switch it to another branch first." >&2
+        else
+            echo "   Its directory is missing. Try: zg prune metadata" >&2
+        fi
+        return 1
+    done <<<"$listing"
+
+    # The marker goes with the directory; put it back after the re-add.
+    local protected="false"
+    [[ ! -f "$dir/.protected" ]] || protected="true"
+
     # Delegate validations (inside check, protection, prompt) to remove. remove
     # returns 1 when its prompt is declined, so rebuild stops before re-adding.
     if [[ "$force" == "true" ]]; then
@@ -498,11 +527,16 @@ zg_core_rebuild() {
     local root_dir
     root_dir="$(zg__control_root)" || root_dir="$(git rev-parse --show-toplevel)"
     git worktree add "$dir" "$branch" || {
+        if zg_helpers_warn_if_added "$dir" "$branch"; then
+            [[ "$protected" == "false" ]] || touch "$dir/.protected"
+            return 1
+        fi
         echo "❌ Error: Failed to re-add worktree for '$branch' at $dir." >&2
         echo "   The old worktree was already removed; the branch is kept. Recover with:" >&2
         echo "   git worktree add \"$dir\" \"$branch\"" >&2
         return 1
     }
+    [[ "$protected" == "false" ]] || touch "$dir/.protected"
     zg_helpers_seed_worktree "$dir" "$root_dir"
 
     echo "🔧 Rebuilt worktree: $wtree"
@@ -568,6 +602,7 @@ zg_core__finalize() {
   # require --force
   if [[ "$force" == "false" ]]; then
     zg_helpers_guard_protected "$target" "$dir" "$branch" || return 1
+    [[ -z "$dir" ]] || zg_helpers_guard_nested "$target" "$dir" || return 1
   fi
 
   # Safe confirmation, describing what will actually happen. A worktree holding
