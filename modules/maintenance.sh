@@ -175,10 +175,7 @@ zg_maintenance_sync() {
         sub_command="${ZWEIG_DEFAULT_SYNC_SCOPE:-current}"
     fi
     # Checked before the fetch, whose own output or failure would hide it.
-    if [[ -z "$sub_command" ]]; then
-        echo "❌ Error: Missing worktree name for sync." >&2
-        return 1
-    fi
+    zg_helpers_require_arg "$sub_command" "worktree name" || return 1
 
     zg_helpers_fetch_origin || return 1
 
@@ -339,12 +336,8 @@ zg_maintenance_migrate() {
 
 # --- Protect a worktree (prevent accidental delete) ---
 zg_maintenance_protect() {
-    # ${1:-}: under set -u a bare $1 would abort before the missing-name message.
     local wtree="${1:-}"
-    if [[ -z "$wtree" ]]; then
-        echo "❌ Error: Missing worktree name" >&2
-        return 1
-    fi
+    zg_helpers_require_arg "$wtree" "worktree name" || return 1
     local dir
     if ! dir="$(zg_helpers_resolve_worktree "$wtree")"; then
         zg_helpers_report_worktree_not_found "$wtree"; return 1
@@ -357,9 +350,7 @@ zg_maintenance_protect() {
 # --- Remove protection ---
 zg_maintenance_unprotect() {
     local wtree="${1:-}"
-    if [[ -z "$wtree" ]]; then
-        echo "❌ Error: Missing worktree name" >&2; return 1
-    fi
+    zg_helpers_require_arg "$wtree" "worktree name" || return 1
     local dir
     if ! dir="$(zg_helpers_resolve_worktree "$wtree")"; then
         zg_helpers_report_worktree_not_found "$wtree"; return 1

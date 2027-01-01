@@ -46,7 +46,7 @@ zg() {
     local target="${2:-}"
     if [[ -z "$target" ]]; then
       echo "usage: zg cd <worktree|branch>" >&2
-      return 2
+      return 1
     fi
     local dir
     dir="$(command zg path "$target")" || return $?

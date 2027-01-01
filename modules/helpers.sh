@@ -10,6 +10,16 @@
 
 set -u
 
+# --- Fail with the missing-argument error if a required value is empty ---
+# Usage: zg_helpers_require_arg <value> <what>   e.g. "$wtree" "worktree name"
+# Callers read the argument as "${1:-}": under set -u a bare $1 would abort
+# before this message.
+zg_helpers_require_arg() {
+    [[ -z "$1" ]] || return 0
+    echo "❌ Error: Missing $2" >&2
+    return 1
+}
+
 zg_helpers_inside_git_repo() {
     git rev-parse --is-inside-work-tree >/dev/null 2>&1
 }
