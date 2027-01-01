@@ -149,6 +149,7 @@ zg_extensions_from_pr() {
     # Name the worktree pr-<N>-<branch>, with "/" flattened so it stays one level deep.
     local wt_name="$prefix${branch//\//-}"
     if ! zg_helpers_add_worktree "$ZWEIG_WORKTREE_DIR/$wt_name" "$branch"; then
+        ! zg_helpers_warn_if_added "$ZWEIG_WORKTREE_DIR/$wt_name" "$branch" || return 1
         echo "❌ Error: Failed to add worktree for PR #$pr_id (branch: $branch)." >&2
         return 1
     fi

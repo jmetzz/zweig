@@ -163,7 +163,9 @@ zg__ext_select_available() {
   zg__has zg_extensions_select && command -v fzf >/dev/null 2>&1
 }
 
-# --- Allowed subcommands (used for help + autocomplete) ---
+# --- Allowed subcommands (the dispatcher calls zg_<module>_<cmd>_<sub> directly) ---
+# sync's "all" and "current" are not listed: zg_maintenance_sync handles them,
+# after the fetch they need.
 zg__allowed_subs_for() {
   case "$1" in
     create)
@@ -174,7 +176,6 @@ zg__allowed_subs_for() {
       echo "$subs" ;;
     remove) echo "merged" ;;
     prune)  echo "metadata trees" ;;
-    sync)   echo "all current" ;;
     *)      echo "" ;;
   esac
 }
@@ -184,6 +185,8 @@ zg__allowed_subs_for() {
 zg() {
 
   local cmd="${1:-}"; shift || true
+  # rebase is always about the current worktree, whatever ZWEIG_DEFAULT_SYNC_SCOPE says.
+  if [[ "$cmd" == rebase ]] && (($# == 0)); then set -- current; fi
   cmd="$(zg__normalize_cmd "$cmd")"
 
   # commands that don't require a repo

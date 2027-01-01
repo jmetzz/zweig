@@ -125,6 +125,11 @@ zg_maintenance_prune_trees() {
 
         if zg_maintenance__upstream_gone "$branch"; then
             echo "🔥 Remote branch gone: $branch"
+            # Even with --force, which is only about unmerged branches here.
+            if ! zg_helpers_guard_nested "$branch" "$dir"; then
+                failed=1
+                continue
+            fi
             if ! git worktree remove "$dir"; then
                 echo "❌ Failed to remove worktree dir: $dir" >&2
                 failed=1
@@ -268,6 +273,14 @@ zg_maintenance_sync_tree() {
         zg_helpers_report_worktree_not_found "$wtree"; return 1
     fi
 
+    # As in sync all and sync current: never move a detached HEAD.
+    local branch
+    branch="$(zg_helpers_worktree_branch "$wdir")" || return 1
+    if [[ -z "$branch" ]]; then
+        echo "❌ Worktree '$wtree' has a detached HEAD; nothing to sync." >&2
+        return 1
+    fi
+
     zg_maintenance__sync_dir "$wdir" "$wtree" "$sync_branch"
 }
 
@@ -316,8 +329,16 @@ zg_maintenance_migrate() {
         if [[ -n "$held_branch" ]]; then held["$held_branch"]="$held_path"; fi
     done <<<"$listing"
 
-    local branch dir_name dir
-    for branch in $(git for-each-ref --format='%(refname:short)' refs/heads/ | grep -vxE "($ZWEIG_DEFAULT_BRANCH|HEAD)"); do
+    # Full refnames: the short form of a branch sharing its name with a tag is
+    # "heads/<name>", which git would check out detached.
+    local refs ref branch dir_name dir failed=0
+    if ! refs="$(git for-each-ref --format='%(refname)' refs/heads/)"; then
+        echo "❌ Error: Could not list branches." >&2
+        return 1
+    fi
+    for ref in $refs; do
+        branch="${ref#refs/heads/}"
+        [[ "$branch" != "$ZWEIG_DEFAULT_BRANCH" && "$branch" != HEAD ]] || continue
         dir_name="${branch//\//__}"
         dir="$ZWEIG_WORKTREE_DIR/$dir_name"
         if [[ -n "${held[$branch]+set}" ]]; then
@@ -326,10 +347,18 @@ zg_maintenance_migrate() {
             echo "⏭️ Directory already exists, not migrating $branch: $dir"
         else
             echo "➡️ Adding $branch to worktree..."
-            zg_helpers_add_worktree "$dir" "$branch"
+            # One that git refuses must not keep the rest from being migrated.
+            if ! zg_helpers_add_worktree "$dir" "$branch"; then
+                echo "❌ Failed to migrate $branch." >&2
+                failed=1
+            fi
         fi
     done
 
+    if ((failed)); then
+        echo "⚠️ Some branches could not be migrated. See messages above." >&2
+        return 1
+    fi
     echo "✅ Migration complete."
 }
 

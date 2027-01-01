@@ -3,9 +3,9 @@
 # Provides reusable helper functions for the other modules.
 # Requires: bash 4.3+ (namerefs: zg_helpers_split_worktree_line,
 # zg_helpers_load_worktrees, zg_helpers_load_report_worktrees,
-# zg_helpers_report_mark). zg_helpers_load_report_worktrees also calls
-# zg__dot_git_target from loader.sh, and zg_helpers_add_worktree reads
-# _zg_wt_dir_default, which loader.sh sets.
+# zg_helpers_report_mark). From loader.sh, zg_helpers_load_report_worktrees and
+# zg_helpers_list_worktrees also call zg__dot_git_target (the latter
+# zg__control_root too), and zg_helpers_add_worktree reads _zg_wt_dir_default.
 
 set -u
 
@@ -141,13 +141,23 @@ zg_helpers_split_worktree_line() {
 # supported). Not `IFS=$'\t' read`: tab is IFS whitespace, so read would drop
 # an empty (detached) branch field.
 zg_helpers_list_worktrees() {
-    local porcelain first=2
+    local porcelain first=2 main root
     case "${1:-}" in
         "") ;;
         --all) first=1 ;;
         *) echo "❌ Internal error: zg_helpers_list_worktrees got '$1'." >&2; return 1 ;;
     esac
     porcelain="$(git worktree list --porcelain)" || return 1
+    # With a separate git dir (also a submodule's), git lists that git dir as the
+    # main worktree. List the checkout instead, where it can be found.
+    if [[ "$first" == 1 ]]; then
+        main="${porcelain%%$'\n'*}"
+        main="${main#worktree }"
+        if [[ ! -e "$main/.git" && -f "$main/HEAD" ]] && root="$(zg__control_root)" \
+            && [[ "$(zg__dot_git_target "$root")" -ef "$main" ]]; then
+            porcelain="worktree $root"$'\n'"${porcelain#*$'\n'}"
+        fi
+    fi
     # substr($0, 10), not $2: worktree paths may contain spaces, and
     # 10 = length("worktree ") + 1.
     # n counts records; record 1 is the main worktree, printed only with --all.
@@ -482,6 +492,21 @@ zg_helpers_guard_protected() {
     fi
 }
 
+# --- Guard for removals without --force: <name> <dir> ---
+# Removing a directory also deletes any worktree nested in it, and git doesn't
+# notice one in an ignored directory. Fails, reason on stderr, when there is one
+# or git can't tell.
+zg_helpers_guard_nested() {
+    local name="$1" dir="$2" nested
+    if ! nested="$(zg_helpers_nested_worktree "$dir")"; then
+        echo "❌ Error: Could not list the worktrees inside '$name'." >&2
+        return 1
+    fi
+    [[ -n "$nested" ]] || return 0
+    echo "❌ Another worktree is inside '$name' ($nested). Remove or move that one first." >&2
+    return 1
+}
+
 # --- Make Git ignore .zweig in this repo ---
 # Adds /.zweig/ to the repo's info/exclude, which all its worktrees share. That
 # file is local, so there is nothing to commit, and unlike a .gitignore inside
@@ -509,6 +534,17 @@ zg_helpers_add_worktree() {
         zg_helpers_exclude_state_dir
     fi
     git worktree add "$@"
+}
+
+# --- After a failed `git worktree add`: was the worktree created anyway? ---
+# Usage: zg_helpers_warn_if_added <dir> <branch>
+# git also fails when a post-checkout hook does, after adding the worktree. Warns
+# and returns 0 if <dir> now has <branch> checked out, else returns 1.
+zg_helpers_warn_if_added() {
+    local dir="$1" branch="$2"
+    # Without a .git there, git -C would answer for the repo around it.
+    [[ -e "$dir/.git" && "$(git -C "$dir" branch --show-current 2>/dev/null)" == "$branch" ]] || return 1
+    echo "⚠️ The worktree for '$branch' was created at $dir, but git reported an error (a failing post-checkout hook?). Local files such as .env were not copied into it." >&2
 }
 
 # --- Seed a newly created worktree with local, usually-gitignored context files ---
