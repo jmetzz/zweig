@@ -39,6 +39,28 @@ To override the defaults, you must export these variables manually in your shell
 - `NO_COLOR`: When set (to any value), `zg list` and `zg status` print without colours. Colours are also off whenever output is not a terminal (e.g. piped).
 - `ZWEIG_COPY_ON_CREATE`: Space-separated list of local files/directories (relative to the repo root) copied into every newly created worktree, when present in the source and absent in the target. Never overwrites.
     Default: `.env .env.local .env.development .env.test .env.production AGENTS.md CLAUDE.md GEMINI.md .claude .cursor .codex .antigravity`
+    Ignored when the repo has a [`.worktreeinclude`](#local-files-in-new-worktrees-worktreeinclude) file.
+
+### Local files in new worktrees: `.worktreeinclude`
+
+A new worktree only has tracked files, so things like `.env` are missing from it. To copy them in, commit a `.worktreeinclude` file at the root of the main checkout, with one pattern per line in [`.gitignore` syntax](https://git-scm.com/docs/gitignore#_pattern_format). Claude Code [reads the same file](https://code.claude.com/docs/en/worktrees#copy-gitignored-files-into-worktrees).
+
+```gitignore
+# .worktreeinclude
+/.env
+/.env.*
+config/secrets.json
+/.claude/
+```
+
+- A file is copied only if it matches a pattern **and** is gitignored. Tracked files are never copied, and neither are untracked files that aren't ignored.
+- The file replaces `ZWEIG_COPY_ON_CREATE`, even if it's empty; the two lists are never combined.
+- A file the new worktree already has is never overwritten, and nothing is copied through a symlinked directory.
+- Files are copied one by one, so matching a large directory such as `node_modules/` is slow.
+- As in `.gitignore`, a pattern without a slash matches at any depth: `.env` also matches `node_modules/some-package/.env`. Start it with `/` to match only at the root.
+- Other worktrees and repositories nested in the checkout (e.g. under `.worktrees/`) are never copied.
+
+Local files are copied by `create` (all forms) and `rebuild`, but not by `migrate`.
 
 ### Where worktrees live
 

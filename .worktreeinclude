@@ -1,0 +1,9 @@
+# Gitignored local files copied into every new worktree (zg, Claude Code).
+# .gitignore syntax; see "Configuration" in README.md.
+/.env
+/.env.*
+/.claude/
+/.cursor/
+/.codex/
+/.antigravity/
+/.pre-commit-config.yaml

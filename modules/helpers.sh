@@ -471,30 +471,81 @@ zg_helpers_add_worktree() {
 }
 
 # --- Seed a newly created worktree with local, usually-gitignored context files ---
-# Copies each entry in ZWEIG_COPY_ON_CREATE (space-separated, relative to the repo
-# root) from the control repo root into the new worktree, when present in the
-# source and absent in the target. Never overwrites. Files and directories both work.
+# Copies from the control repo root into the new worktree: the files selected by
+# .worktreeinclude when the root has one, else each entry in ZWEIG_COPY_ON_CREATE
+# (space-separated files or directories, relative to the root). Never both.
+# Problems are only warned about: the worktree itself is fine without the files.
 zg_helpers_seed_worktree() {
     local target_dir="$1"
     local root_dir="$2"
-    local entry src dst
+    local entry
+
+    if [[ -f "$root_dir/.worktreeinclude" ]]; then
+        zg_helpers_seed_from_include "$target_dir" "$root_dir"
+        return 0
+    fi
 
     for entry in $ZWEIG_COPY_ON_CREATE; do
-        src="$root_dir/$entry"
-        dst="$target_dir/$entry"
-
-        [[ -e "$src" ]] || continue
-        [[ -e "$dst" ]] && continue
-
-        mkdir -p "$(dirname "$dst")"
-        if cp -R "$src" "$dst"; then
-            echo "📋 Copied $entry into worktree"
-        else
-            echo "⚠️  Failed to copy $entry into worktree" >&2
-        fi
+        zg_helpers_seed_entry "$target_dir" "$root_dir" "$entry"
     done
 
     return 0
+}
+
+# --- Copy the files .worktreeinclude selects: <target dir> <root dir> ---
+# Git does the matching: ls-files lists the untracked files that match a
+# pattern, and check-ignore keeps those that are also gitignored. Files inside
+# another repo or worktree nested in the root (.worktrees/foo) aren't listed,
+# only its directory is, with a trailing slash: skipped.
+# Needs pipefail (set by loader.sh) to notice a failing git.
+zg_helpers_seed_from_include() {
+    local target_dir="$1" root_dir="$2"
+    local status=(0 0) pattern entry
+
+    # check-ignore -v prints <source> <line> <pattern> <path>. The pattern shows
+    # a "!" re-include, which git before 2.26 reports as a match without -v.
+    git -C "$root_dir" ls-files -z --others --ignored \
+        --exclude-from="$root_dir/.worktreeinclude" \
+        | git -C "$root_dir" check-ignore -z -v --stdin \
+        | while IFS= read -r -d '' _ && IFS= read -r -d '' _ \
+            && IFS= read -r -d '' pattern && IFS= read -r -d '' entry; do
+            [[ "$pattern" != '!'* && "$entry" != */ ]] || continue
+            zg_helpers_seed_entry "$target_dir" "$root_dir" "$entry"
+        done || status=("${PIPESTATUS[@]}")
+
+    # check-ignore exits 1 when none of the files is ignored; above 1 is an error.
+    if ((status[0] != 0 || status[1] > 1)); then
+        echo "⚠️  Could not resolve .worktreeinclude; local files may be missing from the worktree" >&2
+    fi
+}
+
+# --- Copy one file or directory into a new worktree: <target dir> <root dir> <entry> ---
+# Skips an entry missing from the root or already in the target (never
+# overwrites; a dangling symlink counts as there). Refuses to go through a
+# symlinked directory: the branch decides where it points, maybe outside the
+# worktree.
+zg_helpers_seed_entry() {
+    local target_dir="$1" root_dir="$2" entry="$3"
+    # A listed directory may end in a slash, which would hide its real parent.
+    local src="$root_dir/$entry" dst="$target_dir/${entry%/}" parent="${entry%/}"
+
+    [[ -e "$src" ]] || return 0
+    [[ -e "$dst" || -L "$dst" ]] && return 0
+
+    while [[ "$parent" == */* ]]; do
+        parent="${parent%/*}"
+        if [[ -L "$target_dir/$parent" ]]; then
+            echo "⚠️  Not copying $entry: $parent is a symlink in the worktree" >&2
+            return 0
+        fi
+    done
+
+    # One file at a time can mean thousands of calls: only fork when needed.
+    if { [[ -d "${dst%/*}" ]] || mkdir -p "${dst%/*}"; } && cp -R "$src" "$dst"; then
+        echo "📋 Copied $entry into worktree"
+    else
+        echo "⚠️  Failed to copy $entry into worktree" >&2
+    fi
 }
 
 # --- Determine version from package.json ---
@@ -568,6 +619,14 @@ Extensions:
                                      preview (requires fzf).
   zg create from-pr <pr-id>         Create worktree pr-<id>-<branch> from GitHub PR (requires gh);
                                      see Worktree Core Lifecycle above.
+
+Local files copied into new worktrees (create, create from, create from-pr, rebuild):
+  .worktreeinclude                  File at the main checkout's root with .gitignore-style patterns,
+                                     one per line. Files that match a pattern and are also
+                                     gitignored are copied; tracked files never are.
+  ZWEIG_COPY_ON_CREATE              Space-separated files/directories to copy. Used only when
+                                     there is no .worktreeinclude; the two are never combined.
+  Neither overwrites a file the new worktree already has.
 
 Commands that move you (switch/cd, main, root, select, create -s, create from-pr)
 change your shell's directory only with the shell shim sourced; without it they

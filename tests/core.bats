@@ -2619,3 +2619,249 @@ make_worktree_with_submodule() {
     [ -z "$output" ]
     [[ "$stderr" == *"Missing branch name"* ]]
 }
+
+# --- .worktreeinclude ---
+# Worktree paths come from `zg path`, so these don't depend on the default location.
+
+@test "zg create copies gitignored files matching .worktreeinclude patterns" {
+    make_repo
+    printf '%s\n' '.env*' 'config/*.json' '/certs/' > .gitignore
+    printf '%s\n' '# seeds' '' '.env.*' 'config/secrets.json' 'certs/' > .worktreeinclude
+    mkdir -p config "certs/dev ca"
+    echo "local" > .env.local
+    echo "not listed" > .env
+    echo "secret" > config/secrets.json
+    echo "not listed" > config/other.json
+    echo "key" > "certs/dev ca/my key.pem"
+    run "$ZG" create foo
+    [ "$status" -eq 0 ]
+    wt="$("$ZG" path foo)"
+    [ "$(cat "$wt/.env.local")" = "local" ]
+    [ "$(cat "$wt/config/secrets.json")" = "secret" ]
+    [ "$(cat "$wt/certs/dev ca/my key.pem")" = "key" ]
+    [ ! -e "$wt/.env" ]
+    [ ! -e "$wt/config/other.json" ]
+    [[ "$output" == *"Copied config/secrets.json into worktree"* ]]
+}
+
+@test "zg create doesn't copy files that match .worktreeinclude but aren't gitignored" {
+    make_repo
+    printf '%s\n' '*.local' '!keep.local' > .gitignore
+    printf '%s\n' '*.txt' '*.local' > .worktreeinclude
+    # Staged only: tracked in the main checkout, absent from the new worktree, so
+    # a copy would show. tracked.local also matches a .gitignore pattern.
+    echo "tracked" > tracked.txt
+    echo "tracked" > tracked.local
+    git add -f tracked.txt tracked.local
+    echo "untracked" > plain.txt
+    echo "re-included" > keep.local
+    echo "ignored" > my.local
+    run "$ZG" create foo
+    [ "$status" -eq 0 ]
+    wt="$("$ZG" path foo)"
+    [ "$(cat "$wt/my.local")" = "ignored" ]
+    [ ! -e "$wt/tracked.txt" ]
+    [ ! -e "$wt/tracked.local" ]
+    [ ! -e "$wt/plain.txt" ]
+    [ ! -e "$wt/keep.local" ]
+}
+
+@test "zg create succeeds when .worktreeinclude selects no file" {
+    make_repo
+    echo "*.log" > .gitignore
+    # Matches an untracked file that isn't ignored, then nothing at all.
+    echo "plain" > plain.txt
+    echo "plain.txt" > .worktreeinclude
+    run --separate-stderr "$ZG" create foo
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Created new branch + worktree: foo"* ]]
+    [[ "$stderr" != *"worktreeinclude"* ]]
+    : > .worktreeinclude
+    run --separate-stderr "$ZG" create bar
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Created new branch + worktree: bar"* ]]
+    [[ "$stderr" != *"worktreeinclude"* ]]
+}
+
+@test "zg create warns and still succeeds when git can't resolve .worktreeinclude" {
+    # A bare main repo has no checkout at its root for git to match files in.
+    make_repo
+    git clone -q --bare "$REPO" "$TEST_ROOT/bare/.git"
+    git -C "$TEST_ROOT/bare/.git" worktree add -q "$TEST_ROOT/bare/main" main
+    echo ".env" > "$TEST_ROOT/bare/.worktreeinclude"
+    cd "$TEST_ROOT/bare/main"
+    run --separate-stderr "$ZG" create foo
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Created new branch + worktree: foo"* ]]
+    [[ "$stderr" == *"Could not resolve .worktreeinclude"* ]]
+}
+
+@test "zg create ignores ZWEIG_COPY_ON_CREATE when .worktreeinclude exists" {
+    make_repo
+    printf '%s\n' .env .env.local > .gitignore
+    echo ".env.local" > .worktreeinclude
+    echo "1" > .env
+    echo "2" > .env.local
+    echo "3" > extra
+    ZWEIG_COPY_ON_CREATE=".env extra" run "$ZG" create foo
+    [ "$status" -eq 0 ]
+    wt="$("$ZG" path foo)"
+    [ "$(cat "$wt/.env.local")" = "2" ]
+    [ ! -e "$wt/.env" ]
+    [ ! -e "$wt/extra" ]
+    # Present but empty still wins: nothing is copied.
+    : > .worktreeinclude
+    ZWEIG_COPY_ON_CREATE=".env extra" run "$ZG" create bar
+    [ "$status" -eq 0 ]
+    wt="$("$ZG" path bar)"
+    [ "$(ls -A "$wt")" = ".git" ]
+}
+
+@test "zg create without .worktreeinclude copies ZWEIG_COPY_ON_CREATE entries" {
+    make_repo
+    mkdir -p .claude/skills conf
+    echo "env" > .env
+    echo "skill" > .claude/skills/a.md
+    echo "nested" > conf/local.ini
+    # Defaults: files and directories, gitignored or not.
+    run "$ZG" create foo
+    [ "$status" -eq 0 ]
+    wt="$("$ZG" path foo)"
+    [ "$(cat "$wt/.env")" = "env" ]
+    [ "$(cat "$wt/.claude/skills/a.md")" = "skill" ]
+    [ ! -e "$wt/conf" ]
+    ZWEIG_COPY_ON_CREATE="conf/local.ini missing" run --separate-stderr "$ZG" create bar
+    [ "$status" -eq 0 ]
+    wt="$("$ZG" path bar)"
+    [ "$(cat "$wt/conf/local.ini")" = "nested" ]
+    [ ! -e "$wt/.env" ]
+    [[ "$output" == *"Copied conf/local.ini into worktree"* ]]
+    [[ "$stderr" != *"missing"* ]]
+    # A trailing slash doesn't nest the directory in itself.
+    ZWEIG_COPY_ON_CREATE="conf/" run "$ZG" create baz
+    [ "$status" -eq 0 ]
+    wt="$("$ZG" path baz)"
+    [ "$(ls "$wt/conf")" = "local.ini" ]
+}
+
+@test "zg create never overwrites a file the branch already has" {
+    make_repo
+    git checkout -q -b has-env
+    echo "branch" > .env
+    mkdir conf
+    echo "branch" > conf/a.ini
+    git add .env conf
+    git commit -q -m "chore: env"
+    git checkout -q main
+    printf '%s\n' .env conf/ > .gitignore
+    mkdir -p conf
+    echo "local" > .env
+    echo "local" > conf/a.ini
+    echo "local" > conf/b.ini
+    # Without .worktreeinclude.
+    run "$ZG" create from has-env
+    [ "$status" -eq 0 ]
+    wt="$("$ZG" path has-env)"
+    [ "$(cat "$wt/.env")" = "branch" ]
+    "$ZG" remove has-env --force
+    # With it. Files are skipped one by one, not by directory.
+    printf '%s\n' .env conf/ > .worktreeinclude
+    run "$ZG" create from has-env
+    [ "$status" -eq 0 ]
+    wt="$("$ZG" path has-env)"
+    [ "$(cat "$wt/.env")" = "branch" ]
+    [ "$(cat "$wt/conf/a.ini")" = "branch" ]
+    [ "$(cat "$wt/conf/b.ini")" = "local" ]
+}
+
+@test "zg create from a linked worktree's subfolder reads the control repo's .worktreeinclude, and skips other worktrees" {
+    make_repo
+    printf '%s\n' '.*' > .gitignore
+    printf '%s\n' '.env' '.claude/' > .worktreeinclude
+    echo "root" > .env
+    mkdir -p .claude
+    echo "{}" > .claude/settings.local.json
+    git worktree add -q -b other .claude/worktrees/other
+    echo "other" > .claude/worktrees/other/.env
+    echo "other" > .claude/worktrees/other/file
+    mkdir .claude/worktrees/other/sub
+    cd .claude/worktrees/other/sub
+    run "$ZG" create foo
+    [ "$status" -eq 0 ]
+    wt="$("$ZG" path foo)"
+    [ "$(cat "$wt/.env")" = "root" ]
+    [ -f "$wt/.claude/settings.local.json" ]
+    [ ! -e "$wt/.claude/worktrees" ]
+}
+
+@test "zg create survives a seeded file whose directory is a file on the branch" {
+    make_repo
+    git checkout -q -b conf-file
+    echo "a file" > conf
+    git add conf
+    git commit -q -m "chore: conf"
+    git checkout -q main
+    printf '%s\n' .env conf/ > .gitignore
+    mkdir conf
+    echo "local" > conf/a.ini
+    echo "env" > .env
+    # Without .worktreeinclude, then with it.
+    ZWEIG_COPY_ON_CREATE="conf/a.ini .env" run --separate-stderr "$ZG" create from conf-file
+    [ "$status" -eq 0 ]
+    [[ "$stderr" == *"Failed to copy conf/a.ini"* ]]
+    [[ "$output" == *"Created worktree for branch: conf-file"* ]]
+    [ "$(cat "$("$ZG" path conf-file)/.env")" = "env" ]
+    "$ZG" remove conf-file --force
+    printf '%s\n' conf/ .env > .worktreeinclude
+    run --separate-stderr "$ZG" create from conf-file
+    [ "$status" -eq 0 ]
+    [[ "$stderr" == *"Failed to copy conf/a.ini"* ]]
+    [[ "$output" == *"Created worktree for branch: conf-file"* ]]
+    [ "$(cat "$("$ZG" path conf-file)/.env")" = "env" ]
+}
+
+@test "zg help describes .worktreeinclude and how it relates to ZWEIG_COPY_ON_CREATE" {
+    run "$ZG" help
+    [ "$status" -eq 0 ]
+    [[ "$output" == *".worktreeinclude"* ]]
+    [[ "$output" == *"gitignore"* ]]
+    [[ "$output" == *"ZWEIG_COPY_ON_CREATE"* ]]
+}
+
+@test "zg create never copies local files through a symlink on the branch" {
+    make_repo
+    mkdir "$TEST_ROOT/outside"
+    git checkout -q -b links
+    ln -s "$TEST_ROOT/outside/env" .env
+    ln -s "$TEST_ROOT/outside" conf
+    git add .env conf
+    git commit -q -m "chore: links"
+    git checkout -q main
+    printf '%s\n' .env conf/ > .gitignore
+    echo "secret" > .env
+    mkdir -p conf/sub
+    echo "secret" > conf/sub/a.ini
+    # Without .worktreeinclude, then with it.
+    ZWEIG_COPY_ON_CREATE=".env conf/sub/a.ini" run --separate-stderr "$ZG" create from links
+    [ "$status" -eq 0 ]
+    [ -z "$(ls -A "$TEST_ROOT/outside")" ]
+    [[ "$stderr" == *"Not copying conf/sub/a.ini"* ]]
+    "$ZG" remove links --force
+    printf '%s\n' .env conf/ > .worktreeinclude
+    run --separate-stderr "$ZG" create from links
+    [ "$status" -eq 0 ]
+    [ -z "$(ls -A "$TEST_ROOT/outside")" ]
+    [[ "$stderr" == *"Not copying conf/sub/a.ini"* ]]
+    [[ "$output" != *"Copied"* ]]
+}
+
+@test "zg rebuild copies files selected by .worktreeinclude" {
+    make_repo
+    echo ".env" > .gitignore
+    "$ZG" create foo
+    echo ".env" > .worktreeinclude
+    echo "env" > .env
+    run "$ZG" rebuild foo --force
+    [ "$status" -eq 0 ]
+    [ "$(cat "$("$ZG" path foo)/.env")" = "env" ]
+}
