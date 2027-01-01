@@ -53,7 +53,7 @@ The installer script performs the following actions:
 1. Determines the latest version of `zweig` from the GitHub releases.
 2. Downloads the release artifact to `$HOME/.local/share/zweig`.
 3. Creates a symbolic link to the `zg` executable in `$HOME/.local/bin`.
-4. Adds the `ZWEIG_WORKTREE_DIR` environment variable to the user's shell profile (e.g., `.bashrc`, `.zshrc`).
+4. With `--write-rc`, adds a line to the user's shell profile (e.g., `.bashrc`, `.zshrc`) that loads the `zg` shell shim.
 
 ### Usage
 

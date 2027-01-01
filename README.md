@@ -31,7 +31,7 @@ You can configure `zweig` behavior using the following environment variables.
 To override the defaults, you must export these variables manually in your shell rc file (e.g., `.bashrc`, `.zshrc`):
 
 - `ZWEIG_WORKTREE_DIR`: Specifies the base directory where worktrees are created. It doesn't limit which worktrees zg manages: bulk commands (`list`, `status`, `sync all`, `prune trees`, `remove merged`, `select`) act on every worktree of the repo, wherever it lives on disk, and `migrate` skips any branch already checked out in one of them.
-    Default: `<repo-root>/.zweig/worktrees`, resolved per repository (same directory whether you're in the main checkout or an existing worktree). As long as the repository has a `<repo-root>/.worktrees` directory (the default in earlier versions), zg keeps using that one instead; it never moves existing worktrees. Falls back to `$HOME/.worktrees` when run outside a Git repository.
+    Default: `<repo-root>/.zweig/worktrees`. Keep the default unless you have a reason to change it: see [Where worktrees live](#where-worktrees-live).
 - `ZWEIG_DEFAULT_BRANCH`: Sets the default main branch name for operations (e.g., `create`, `sync`).
     Default: `main`
 - `ZWEIG_DEFAULT_SYNC_SCOPE`: Defines the default scope for `zg sync` if no argument is provided.
@@ -39,6 +39,26 @@ To override the defaults, you must export these variables manually in your shell
 - `NO_COLOR`: When set (to any value), `zg list` and `zg status` print without colours. Colours are also off whenever output is not a terminal (e.g. piped).
 - `ZWEIG_COPY_ON_CREATE`: Space-separated list of local files/directories (relative to the repo root) copied into every newly created worktree, when present in the source and absent in the target. Never overwrites.
     Default: `.env .env.local .env.development .env.test .env.production AGENTS.md CLAUDE.md GEMINI.md .claude .cursor .codex .antigravity`
+
+### Where worktrees live
+
+zg picks the directory for new worktrees in this order:
+
+1. `ZWEIG_WORKTREE_DIR`, if set.
+2. `<repo-root>/.worktrees`, as long as that directory exists. It was the default in earlier versions; zg never moves existing worktrees.
+3. `<repo-root>/.zweig/worktrees`, the default.
+
+The result is the same whether you're in the main checkout or a linked worktree. Outside a Git repository, zg falls back to `$HOME/.worktrees`.
+
+**We recommend the default.** Coding agents (Claude Code, Codex, etc.) are often only allowed to write inside the project folder, so they may not be able to use worktrees stored elsewhere.
+
+| Location | Pros | Cons |
+| --- | --- | --- |
+| `<repo-root>/.zweig/worktrees` (default) | Agents working in the repo can reach it. Separate for each repo. Git ignores it automatically. | `git clean -ffdx` deletes the worktrees. Some editors and file watchers also scan them. |
+| `<repo-root>/.worktrees` (earlier default) | Same as above. | Same as above, and you have to add it to your `.gitignore` yourself. |
+| Outside the repo, e.g. `ZWEIG_WORKTREE_DIR=~/worktrees/my-repo` | Safe from `git clean`. Editors don't scan it. Can be on another disk. | Agents may need extra permission to write there. Exported in your shell rc file, it applies to every repo, so worktrees with the same name clash; set it per project instead (e.g. with [direnv](https://direnv.net)). |
+
+With the default, zg creates `.zweig/.gitignore` containing `*`. It makes Git ignore everything in `.zweig`, including that file, so there is nothing to commit and your own `.gitignore` doesn't change.
 
 ## 📥 Install
 

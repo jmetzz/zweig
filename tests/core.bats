@@ -56,6 +56,48 @@ make_repo() {
     [ ! -e "$REPO/.worktrees" ]
 }
 
+@test "zg create makes .zweig ignore itself, so git never picks up the worktrees" {
+    make_repo
+    "$ZG" create foo
+    [ -z "$(git status --porcelain)" ]
+    git add -A
+    [ -z "$(git ls-files)" ]
+    # Work inside the worktree is still visible to git.
+    touch "$REPO/.zweig/worktrees/foo/new-file"
+    [ "$(git -C "$REPO/.zweig/worktrees/foo" status --porcelain)" = "?? new-file" ]
+}
+
+@test "zg create restores a missing .zweig/.gitignore and keeps an edited one" {
+    make_repo
+    "$ZG" create foo
+    rm "$REPO/.zweig/.gitignore"
+    "$ZG" create bar
+    [ -z "$(git status --porcelain)" ]
+    echo "worktrees/" > "$REPO/.zweig/.gitignore"
+    "$ZG" create baz
+    [ "$(cat "$REPO/.zweig/.gitignore")" = "worktrees/" ]
+}
+
+@test "zg create from, create from-pr and migrate also make .zweig ignore itself" {
+    make_repo_with_origin
+    git push -q origin main:pr-branch main:remote-only
+    git branch local-only
+    stub_gh
+    export GH_HEAD=pr-branch
+    local args
+    for args in "create from local-only" "create from remote-only" "create from-pr 42" "migrate"; do
+        rm -f "$REPO/.zweig/.gitignore"
+        # migrate needs a branch without a worktree
+        [ "$args" != migrate ] || git branch to-migrate
+        # shellcheck disable=SC2086 # split into arguments on purpose
+        run "$ZG" $args
+        echo "$args: $output"
+        [ "$status" -eq 0 ]
+        [ -z "$(git status --porcelain)" ]
+    done
+    [ -d "$REPO/.zweig/worktrees/to-migrate" ]
+}
+
 @test "zg create keeps using a .worktrees directory that already exists" {
     make_repo
     mkdir "$REPO/.worktrees"

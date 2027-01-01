@@ -93,13 +93,13 @@ zg_core_create() {
   # origin/<default> would otherwise make the new branch track it; the first
   # push (`git push -u`, or push.autoSetupRemote) tracks origin/<wtree> instead.
   if [[ -n "$base" ]]; then
-    if git worktree add --no-track "$ZWEIG_WORKTREE_DIR/$wtree" -b "$wtree" "$base"; then
+    if zg_helpers_add_worktree --no-track "$ZWEIG_WORKTREE_DIR/$wtree" -b "$wtree" "$base"; then
       zg_helpers_seed_worktree "$ZWEIG_WORKTREE_DIR/$wtree" "$root_dir"
       echo "🌱 Created new branch + worktree: $wtree (from $base)"
       return 0
     fi
   else
-    if git worktree add "$ZWEIG_WORKTREE_DIR/$wtree" -b "$wtree"; then
+    if zg_helpers_add_worktree "$ZWEIG_WORKTREE_DIR/$wtree" -b "$wtree"; then
       zg_helpers_seed_worktree "$ZWEIG_WORKTREE_DIR/$wtree" "$root_dir"
       echo "🌱 Created new branch + worktree: $wtree (from HEAD)"
       return 0
@@ -149,7 +149,7 @@ zg_core_create_from() {
 
     if git show-ref --verify --quiet "refs/heads/$branch"; then
         echo "🌿 Creating worktree from local branch: $branch"
-        git worktree add "$ZWEIG_WORKTREE_DIR/$branch" "$branch" || {
+        zg_helpers_add_worktree "$ZWEIG_WORKTREE_DIR/$branch" "$branch" || {
             echo "❌ Error: Failed to add worktree for local branch '$branch'." >&2
             return 1
         }
@@ -165,7 +165,7 @@ zg_core_create_from() {
             echo "❌ Error: Could not create local branch '$branch' from origin/$branch." >&2
             return 1
         }
-        git worktree add "$ZWEIG_WORKTREE_DIR/$branch" "$branch" || {
+        zg_helpers_add_worktree "$ZWEIG_WORKTREE_DIR/$branch" "$branch" || {
             echo "❌ Error: Failed to add worktree for '$branch'." >&2
             return 1
         }

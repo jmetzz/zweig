@@ -440,6 +440,19 @@ zg_helpers_guard_protected() {
     fi
 }
 
+# --- Add a worktree under ZWEIG_WORKTREE_DIR ---
+# Usage: zg_helpers_add_worktree <git worktree add arguments>
+# With the built-in .zweig/worktrees default, also makes .zweig ignore itself:
+# its .gitignore holds "*", which covers that file too, so nothing needs
+# committing and the repo's own .gitignore is left alone. An existing file is
+# kept. A .worktrees or ZWEIG_WORKTREE_DIR directory is the user's to ignore.
+zg_helpers_add_worktree() {
+    git worktree add "$@" || return
+    [[ -n "$_zg_state_dir" && ! -e "$_zg_state_dir/.gitignore" ]] || return 0
+    echo '*' >"$_zg_state_dir/.gitignore" \
+        || echo "⚠️ Could not write $_zg_state_dir/.gitignore; git will list .zweig as untracked." >&2
+}
+
 # --- Seed a newly created worktree with local, usually-gitignored context files ---
 # Copies each entry in ZWEIG_COPY_ON_CREATE (space-separated, relative to the repo
 # root) from the control repo root into the new worktree, when present in the

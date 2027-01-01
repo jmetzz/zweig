@@ -328,7 +328,7 @@ zg_maintenance_migrate() {
             echo "⏭️ Directory already exists, not migrating $branch: $dir"
         else
             echo "➡️ Adding $branch to worktree..."
-            git worktree add "$dir" "$branch"
+            zg_helpers_add_worktree "$dir" "$branch"
         fi
     done
 
