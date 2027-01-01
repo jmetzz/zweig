@@ -520,6 +520,18 @@ zg_helpers_seed_from_include() {
         | while IFS= read -r -d '' _ && IFS= read -r -d '' _ \
             && IFS= read -r -d '' pattern && IFS= read -r -d '' entry; do
             [[ "$pattern" != '!'* && "$entry" != */ ]] || continue
+            # Skip files inside nested repos/worktrees even when their .git link is broken.
+            local parent="${entry%/*}" skip_nested=0
+            while [[ "$parent" != "$entry" && -n "$parent" ]]; do
+                if [[ -e "$root_dir/$parent/.git" ]]; then
+                    skip_nested=1
+                    break
+                fi
+                local next="${parent%/*}"
+                [[ "$next" == "$parent" ]] && break
+                parent="$next"
+            done
+            ((skip_nested)) && continue
             zg_helpers_seed_entry "$target_dir" "$root_dir" "$entry"
         done || status=("${PIPESTATUS[@]}")
 
