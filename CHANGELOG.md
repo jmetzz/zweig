@@ -1,5 +1,12 @@
 # Changelog
 
+# [1.2.0](https://github.com/jmetzz/zweig/compare/v1.1.0...v1.2.0) (2027-01-01)
+
+
+### Features
+
+* **create:** seed new worktrees from .worktreeinclude ([fd0ecda](https://github.com/jmetzz/zweig/commit/fd0ecda2bd7ede580de3a9d382c0f6684d30adc0)), closes [#7](https://github.com/jmetzz/zweig/issues/7)
+
 # [1.1.0](https://github.com/jmetzz/zweig/compare/v1.0.3...v1.1.0) (2027-01-01)
 
 
