@@ -2240,6 +2240,132 @@ STUB
     [ -d "$TEST_ROOT/elsewhere/locked" ]
 }
 
+@test "zg remove merged keeps untracked files that status.showUntrackedFiles hides" {
+    make_repo_with_origin
+    git worktree add -q -b dirty "$TEST_ROOT/elsewhere/dirty"
+    touch "$TEST_ROOT/elsewhere/dirty/notes.txt"
+    git config status.showUntrackedFiles no
+    run "$ZG" remove merged --force
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Skipping dirty: uncommitted work"* ]]
+    [ -f "$TEST_ROOT/elsewhere/dirty/notes.txt" ]
+}
+
+@test "zg remove merged skips a worktree that has another worktree inside it" {
+    make_repo_with_origin
+    echo "/.nested/" >> .git/info/exclude
+    git worktree add -q -b outer "$TEST_ROOT/elsewhere/outer"
+    git worktree add -q -b inner "$TEST_ROOT/elsewhere/outer/.nested/inner"
+    git -C "$TEST_ROOT/elsewhere/outer/.nested/inner" commit -q --allow-empty -m "feat: unmerged"
+    touch "$TEST_ROOT/elsewhere/outer/.nested/inner/notes.txt"
+    run "$ZG" remove merged --force
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Skipping outer: another worktree is inside it"* ]]
+    [ -f "$TEST_ROOT/elsewhere/outer/.nested/inner/notes.txt" ]
+}
+
+# git lists outer under the old path and inner under the real one.
+@test "zg remove merged sees a worktree inside another through a symlinked path" {
+    make_repo_with_origin
+    echo "/.nested/" >> .git/info/exclude
+    git worktree add -q -b outer "$TEST_ROOT/elsewhere/outer"
+    mv "$TEST_ROOT/elsewhere" "$TEST_ROOT/moved"
+    ln -s moved "$TEST_ROOT/elsewhere"
+    git worktree add -q -b inner "$TEST_ROOT/elsewhere/outer/.nested/inner"
+    touch "$TEST_ROOT/moved/outer/.nested/inner/notes.txt"
+    run "$ZG" remove merged --force
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Skipping outer: another worktree is inside it"* ]]
+    [ -f "$TEST_ROOT/moved/outer/.nested/inner/notes.txt" ]
+}
+
+# git run inside such a directory answers for the main checkout around it.
+@test "zg remove merged reports a worktree whose .git file is missing" {
+    make_repo_with_origin
+    git worktree add -q -b broken "$REPO/.zweig/worktrees/broken"
+    rm "$REPO/.zweig/worktrees/broken/.git"
+    run --separate-stderr "$ZG" remove merged --force
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"Not finalizing broken: its worktree has no .git file"* ]]
+    [[ "$output" != *"has switched to"* ]]
+    [ -d "$REPO/.zweig/worktrees/broken" ]
+    # The suggested command fixes it.
+    git worktree repair
+    run "$ZG" remove merged --force
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"removed: 1"* ]]
+}
+
+@test "zg remove merged skips a worktree with a deinitialized submodule" {
+    make_repo_with_origin
+    make_worktree_with_submodule sm
+    git push -q origin main
+    git -C "$TEST_ROOT/wt-sm/sub" commit -q --allow-empty -m "feat: unpushed"
+    git -C "$TEST_ROOT/wt-sm" submodule deinit -q -f sub
+    run "$ZG" remove merged --force
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Skipping sm: it has an initialized submodule"* ]]
+    [ -d "$TEST_ROOT/wt-sm" ]
+    [ -d "$REPO/.git/worktrees/wt-sm/modules/sub" ]
+}
+
+@test "zg remove merged fails when there is no origin default branch to compare with" {
+    make_repo
+    git worktree add -q -b done "$TEST_ROOT/elsewhere/done"
+    run --separate-stderr bash -c 'echo y | "$1" remove merged' _ "$ZG"
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"origin/main not found"* ]]
+    [[ "$output" != *"nothing to remove"* ]]
+    [ -d "$TEST_ROOT/elsewhere/done" ]
+}
+
+@test "zg remove merged keeps a worktree that switched branch while the prompt was open" {
+    make_repo_with_origin
+    "$ZG" create done
+    mkfifo "$TEST_ROOT/answer"
+    "$ZG" remove merged <"$TEST_ROOT/answer" >"$TEST_ROOT/out" 2>&1 3>&- &
+    local pid=$! _ rc=0
+    exec 4>"$TEST_ROOT/answer"
+    # Wait for the list, which is printed after the first check.
+    for _ in $(seq 100); do
+        if grep -q '^  done' "$TEST_ROOT/out"; then break; fi
+        sleep 0.1
+    done
+    git -C "$REPO/.zweig/worktrees/done" switch -q -c wip
+    git -C "$REPO/.zweig/worktrees/done" commit -q --allow-empty -m "feat: new work"
+    printf y >&4
+    exec 4>&-
+    wait "$pid" || rc=$?
+    [ "$rc" -eq 0 ]
+    grep -q "Skipping done: its worktree has switched to wip" "$TEST_ROOT/out"
+    [ "$(git -C "$REPO/.zweig/worktrees/done" branch --show-current)" = "wip" ]
+}
+
+@test "zg remove merged rejects an unknown argument and removes nothing" {
+    make_repo_with_origin
+    "$ZG" create done
+    run --separate-stderr bash -c 'echo y | "$1" remove merged --dry-run' _ "$ZG"
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"Unknown argument: --dry-run"* ]]
+    run --separate-stderr "$ZG" remove merged --force extra
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"Unknown argument: extra"* ]]
+    [ -d "$REPO/.zweig/worktrees/done" ]
+}
+
+@test "zg remove merged suggests no command by name for a shadowed worktree" {
+    make_repo_with_origin
+    git worktree add -q -b other "$REPO/.worktrees/done"
+    git -C "$REPO/.worktrees/done" commit -q --allow-empty -m "feat: unmerged"
+    git worktree add -q -b done "$TEST_ROOT/elsewhere/done"
+    touch "$TEST_ROOT/elsewhere/done/notes.txt"
+    run "$ZG" remove merged --force
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"Not finalizing done: its name resolves to"* ]]
+    [[ "$output" != *"zg finalize done"* ]]
+    [ -f "$TEST_ROOT/elsewhere/done/notes.txt" ]
+}
+
 @test "zg remove merged does not prompt when the only merged worktree is protected" {
     make_repo_with_origin
     git worktree add -q -b done "$TEST_ROOT/elsewhere/done"
@@ -2691,12 +2817,89 @@ make_worktree_with_submodule() {
     [[ "$output" != *"Finalized"* ]]
 }
 
-@test "zg remove merged counts a branch finalize had to keep as failed" {
+# Merged on origin, local main not pulled and no upstream: git branch -d would
+# refuse, but origin/main has every commit of the branch.
+@test "zg remove merged deletes a branch merged on origin when local main is behind" {
     make_repo_with_origin
     git worktree add -q -b pushed "$REPO/.zweig/worktrees/pushed"
     git -C "$REPO/.zweig/worktrees/pushed" commit -q --allow-empty -m "feat: on origin only"
-    # In origin/main but not in local main, and no upstream: -d refuses.
     git push -q origin pushed:main
+    run --separate-stderr "$ZG" remove merged --force
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"removed: 1, skipped: 0, failed: 0"* ]]
+    [ ! -d "$REPO/.zweig/worktrees/pushed" ]
+    ! git show-ref --verify --quiet refs/heads/pushed
+}
+
+@test "zg remove merged keeps a branch merged on origin whose worktree is dirty" {
+    make_repo_with_origin
+    git worktree add -q -b pushed "$REPO/.zweig/worktrees/pushed"
+    git -C "$REPO/.zweig/worktrees/pushed" commit -q --allow-empty -m "feat: on origin only"
+    git push -q origin pushed:main
+    touch "$REPO/.zweig/worktrees/pushed/notes.txt"
+    run --separate-stderr "$ZG" remove merged --force
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"removed: 0, skipped: 1, failed: 0"* ]]
+    [ -f "$REPO/.zweig/worktrees/pushed/notes.txt" ]
+    git show-ref --verify --quiet refs/heads/pushed
+}
+
+@test "zg remove merged keeps a branch with a commit origin doesn't have" {
+    make_repo_with_origin
+    git worktree add -q -b pushed "$REPO/.zweig/worktrees/pushed"
+    git -C "$REPO/.zweig/worktrees/pushed" commit -q --allow-empty -m "feat: on origin only"
+    git push -q origin pushed:main
+    git -C "$REPO/.zweig/worktrees/pushed" commit -q --allow-empty -m "feat: local only"
+    run --separate-stderr "$ZG" remove merged --force
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"removed: 0, skipped: 1, failed: 0"* ]]
+    [ -d "$REPO/.zweig/worktrees/pushed" ]
+    git show-ref --verify --quiet refs/heads/pushed
+}
+
+# The short name origin/main would resolve to the tag or local branch instead.
+@test "zg remove merged isn't fooled by a tag or local branch named origin/main" {
+    make_repo_with_origin
+    git worktree add -q -b unpushed "$REPO/.zweig/worktrees/unpushed"
+    git -C "$REPO/.zweig/worktrees/unpushed" commit -q --allow-empty -m "feat: local only"
+    local kind
+    for kind in tag branch; do
+        echo "kind: $kind"
+        git "$kind" origin/main unpushed
+        run "$ZG" remove merged --force
+        [ "$status" -eq 0 ]
+        [[ "$output" == *"removed: 0, skipped: 1, failed: 0"* ]]
+        [ -d "$REPO/.zweig/worktrees/unpushed" ]
+        git show-ref --verify --quiet refs/heads/unpushed
+        git "$kind" -d origin/main 2>/dev/null || git "$kind" -D origin/main
+    done
+}
+
+# A git on PATH that commits in the worktree just before it is removed, after zg
+# has found the branch merged.
+@test "zg remove merged keeps a branch that gets a commit while it is being removed" {
+    make_repo_with_origin
+    git worktree add -q -b racing "$REPO/.zweig/worktrees/racing"
+    mkdir -p "$TEST_ROOT/bin"
+    cat > "$TEST_ROOT/bin/git" <<STUB
+#!/bin/sh
+if [ "\$1 \$2" = "worktree remove" ]; then
+    "$(command -v git)" -C "$REPO/.zweig/worktrees/racing" commit -q --allow-empty -m "feat: late"
+fi
+exec "$(command -v git)" "\$@"
+STUB
+    chmod +x "$TEST_ROOT/bin/git"
+    PATH="$TEST_ROOT/bin:$PATH" run --separate-stderr "$ZG" remove merged --force
+    [ "$status" -eq 1 ]
+    [[ "$stderr" == *"kept branch 'racing'"* ]]
+    [ "$(git log -1 --format=%s racing)" = "feat: late" ]
+}
+
+@test "zg remove merged counts a branch finalize had to keep as failed" {
+    make_repo_with_origin
+    git worktree add -q -b pushed "$REPO/.zweig/worktrees/pushed"
+    # A held ref lock makes git refuse to delete the branch.
+    touch "$REPO/.git/refs/heads/pushed.lock"
     run --separate-stderr "$ZG" remove merged --force
     [ "$status" -eq 1 ]
     [[ "$stderr" == *"⚠️ remove-merged finished with failures"* ]]
