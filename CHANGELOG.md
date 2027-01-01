@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.3](https://github.com/jmetzz/zweig/compare/v1.2.2...v1.2.3) (2027-01-01)
+
+
+### Bug Fixes
+
+* close data-loss and wrong-target gaps in worktree commands ([89c4702](https://github.com/jmetzz/zweig/commit/89c4702c7d6be39c45b68936d4b46160f3fd8700))
+* refuse to add worktrees when run outside a work tree ([550aadb](https://github.com/jmetzz/zweig/commit/550aadbdfd75783a3198b503d9c66b7c9b93c293))
+
 ## [1.2.2](https://github.com/jmetzz/zweig/compare/v1.2.1...v1.2.2) (2027-01-01)
 
 
