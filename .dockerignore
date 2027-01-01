@@ -1,0 +1,3 @@
+# Both can hold many full checkouts, including copied .env files.
+.worktrees
+.zweig
