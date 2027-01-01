@@ -1998,6 +1998,7 @@ STUB
     done
     run --separate-stderr "$ZG" create from-pr
     [ "$status" -eq 1 ]
+    [ -z "$output" ]
     [[ "$stderr" == *"Missing PR ID"* ]]
     [ ! -e "$REPO/.zweig" ]
 }
@@ -2612,19 +2613,12 @@ make_worktree_with_submodule() {
     git show-ref --verify --quiet refs/heads/pushed
 }
 
-@test "zg finalize without a name reports the error on stderr only" {
-    make_repo
-    run --separate-stderr "$ZG" finalize
-    [ "$status" -eq 1 ]
-    [ -z "$output" ]
-    [[ "$stderr" == *"Missing branch name"* ]]
-}
-
 # #50: a bare $1 under set -u would abort with "unbound variable" instead.
 @test "zg commands without their required argument fail with the error on stderr only" {
     make_repo_with_origin
     local cmd
-    for cmd in create "create from" switch path remove "remove --force" rebuild protect unprotect; do
+    for cmd in create "create from" switch path remove "remove --force" \
+        rebuild "rebuild --force" finalize "finalize --force" protect unprotect; do
         echo "command: zg $cmd"
         # shellcheck disable=SC2086
         run --separate-stderr "$ZG" $cmd
@@ -2639,6 +2633,19 @@ make_worktree_with_submodule() {
     [ "$status" -eq 1 ]
     [ -z "$output" ]
     [[ "$stderr" == *"Missing worktree name"* ]]
+}
+
+# The shim answers this one itself, without running zg.
+@test "shim: zg cd and zg switch without a name fail with the error on stderr only" {
+    make_repo
+    local cmd
+    for cmd in cd switch; do
+        echo "command: zg $cmd"
+        run --separate-stderr with_shim bash "zg $cmd"
+        [ "$status" -eq 1 ]
+        [ -z "$output" ]
+        [[ "$stderr" == *"usage: zg cd"* ]]
+    done
 }
 
 # --- .worktreeinclude ---

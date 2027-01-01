@@ -47,10 +47,7 @@ zg_extensions_select() {
 # --- From GitHub PR (requires gh CLI; loader enforces preconditions) ---
 zg_extensions_from_pr() {
     local pr_id="${1:-}"
-    if [[ -z "$pr_id" ]]; then
-        echo "❌ Error: Missing PR ID" >&2
-        return 1
-    fi
+    zg_helpers_require_arg "$pr_id" "PR ID" || return 1
 
     # PR numbers become part of a directory name, so nothing else may get in.
     if [[ ! "$pr_id" =~ ^[1-9][0-9]*$ ]]; then
