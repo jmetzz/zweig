@@ -5,7 +5,8 @@
 # zg_helpers_load_worktrees, zg_helpers_load_report_worktrees,
 # zg_helpers_report_mark). zg_helpers_load_report_worktrees also calls
 # zg__control_root from loader.sh (rc 1: not in a work tree; rc 2: root unknown;
-# the dispatcher has already refused rc 2 unless ZWEIG_WORKTREE_DIR is set).
+# the dispatcher has already refused rc 2 unless ZWEIG_WORKTREE_DIR is set), and
+# zg_helpers_add_worktree reads _zg_wt_dir_default, which loader.sh sets.
 
 set -u
 
@@ -440,18 +441,33 @@ zg_helpers_guard_protected() {
     fi
 }
 
+# --- Make Git ignore .zweig in this repo ---
+# Adds /.zweig/ to the repo's info/exclude, which all its worktrees share. That
+# file is local, so there is nothing to commit, and unlike a .gitignore inside
+# .zweig it survives `git clean -fdx`. A failure is only a warning.
+zg_helpers_exclude_state_dir() {
+    local exclude
+    exclude="$(git rev-parse --git-common-dir)/info/exclude"
+    if grep -qxF '/.zweig/' "$exclude" 2>/dev/null; then
+        return 0
+    fi
+    # The leading newline is for a file whose last line doesn't end in one.
+    if ! { mkdir -p "${exclude%/*}" && printf '\n# zg worktrees\n/.zweig/\n' >>"$exclude"; }; then
+        echo "⚠️ Could not add /.zweig/ to $exclude. Add .zweig/ to your .gitignore before you run git add." >&2
+    fi
+}
+
 # --- Add a worktree under ZWEIG_WORKTREE_DIR ---
 # Usage: zg_helpers_add_worktree <git worktree add arguments>
-# With the built-in .zweig/worktrees default, also makes .zweig ignore itself:
-# its .gitignore holds "*", which covers that file too, so nothing needs
-# committing and the repo's own .gitignore is left alone. An existing file is
-# kept, unless it is empty (left by a write that failed halfway). A .worktrees
-# or ZWEIG_WORKTREE_DIR directory is the user's to ignore.
+# Returns git's status. With the built-in .zweig/worktrees default, excludes
+# .zweig first: git can fail after it has created the worktree (a failing
+# post-checkout hook). A .worktrees or ZWEIG_WORKTREE_DIR directory is the
+# user's to ignore.
 zg_helpers_add_worktree() {
-    git worktree add "$@" || return
-    [[ -n "$_zg_state_dir" && ! -s "$_zg_state_dir/.gitignore" ]] || return 0
-    echo '*' >"$_zg_state_dir/.gitignore" \
-        || echo "⚠️ Could not write $_zg_state_dir/.gitignore; git will list .zweig as untracked." >&2
+    if ((${_zg_wt_dir_default:-0})); then
+        zg_helpers_exclude_state_dir
+    fi
+    git worktree add "$@"
 }
 
 # --- Seed a newly created worktree with local, usually-gitignored context files ---

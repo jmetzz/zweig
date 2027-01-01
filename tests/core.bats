@@ -56,7 +56,7 @@ make_repo() {
     [ ! -e "$REPO/.worktrees" ]
 }
 
-@test "zg create makes .zweig ignore itself, so git never picks up the worktrees" {
+@test "zg create excludes .zweig, so git never picks up the worktrees" {
     make_repo
     "$ZG" create foo
     [ -z "$(git status --porcelain)" ]
@@ -67,27 +67,60 @@ make_repo() {
     [ "$(git -C "$REPO/.zweig/worktrees/foo" status --porcelain)" = "?? new-file" ]
 }
 
-@test "zg create restores a missing .zweig/.gitignore and keeps an edited one" {
+@test "zg create keeps .zweig excluded after git clean -fdx" {
     make_repo
     "$ZG" create foo
-    rm "$REPO/.zweig/.gitignore"
-    "$ZG" create bar
-    [ -z "$(git status --porcelain)" ]
-    echo "worktrees/" > "$REPO/.zweig/.gitignore"
-    "$ZG" create baz
-    [ "$(cat "$REPO/.zweig/.gitignore")" = "worktrees/" ]
-}
-
-@test "zg create rewrites an empty .zweig/.gitignore" {
-    make_repo
-    "$ZG" create foo
-    : > "$REPO/.zweig/.gitignore"
-    "$ZG" create bar
-    [ "$(cat "$REPO/.zweig/.gitignore")" = "*" ]
+    git clean -q -fdx
+    [ -d "$REPO/.zweig/worktrees/foo" ]
     [ -z "$(git status --porcelain)" ]
 }
 
-@test "zg create from, create from-pr and migrate also make .zweig ignore itself" {
+@test "zg create excludes .zweig even when a post-checkout hook fails" {
+    make_repo
+    mkdir -p .git/hooks
+    printf '#!/bin/sh\nexit 1\n' > .git/hooks/post-checkout
+    chmod +x .git/hooks/post-checkout
+    run --separate-stderr "$ZG" create foo
+    [ "$status" -ne 0 ]
+    [ -d "$REPO/.zweig/worktrees/foo" ]
+    [ -z "$(git status --porcelain)" ]
+    [[ "$stderr" == *"Worktree 'foo' was created, but git reported an error"* ]]
+    # Not the "branch already exists" hint: the branch is the one just created.
+    [[ "$output" != *"zg create from foo"* ]]
+}
+
+@test "zg create adds the .zweig exclude once and keeps the other entries" {
+    make_repo
+    mkdir -p .git/info
+    printf 'mine' > .git/info/exclude   # no newline at the end
+    "$ZG" create foo
+    # From a linked worktree it must be the shared file, not one of its own.
+    cd "$REPO/.zweig/worktrees/foo"
+    "$ZG" create bar
+    [ "$(grep -cxF '/.zweig/' "$REPO/.git/info/exclude")" = 1 ]
+    [ "$(grep -cxF 'mine' "$REPO/.git/info/exclude")" = 1 ]
+}
+
+@test "zg create excludes .zweig in a repo without .git/info" {
+    make_repo
+    rm -rf .git/info
+    "$ZG" create foo
+    [ -z "$(git status --porcelain)" ]
+}
+
+@test "zg create warns and still succeeds when it can't write the exclude" {
+    [ "$(id -u)" -ne 0 ] || skip "root can write to read-only files"
+    make_repo
+    mkdir -p .git/info
+    : > .git/info/exclude
+    chmod 444 .git/info/exclude
+    run --separate-stderr "$ZG" create foo
+    [ "$status" -eq 0 ]
+    [ -d "$REPO/.zweig/worktrees/foo" ]
+    [[ "$stderr" == *"Add .zweig/ to your .gitignore"* ]]
+}
+
+@test "zg create from, create from-pr and migrate also exclude .zweig" {
     make_repo_with_origin
     git push -q origin main:pr-branch main:remote-only
     git branch local-only
@@ -95,7 +128,7 @@ make_repo() {
     export GH_HEAD=pr-branch
     local args
     for args in "create from local-only" "create from remote-only" "create from-pr 42" "migrate"; do
-        rm -f "$REPO/.zweig/.gitignore"
+        rm -f "$REPO/.git/info/exclude"
         # migrate needs a branch without a worktree
         [ "$args" != migrate ] || git branch to-migrate
         # shellcheck disable=SC2086 # split into arguments on purpose
@@ -119,6 +152,8 @@ make_repo() {
     [ "$status" -eq 0 ]
     [ -d "$REPO/.worktrees/bar" ]
     [ ! -e "$REPO/.zweig" ]
+    # That directory is the user's to ignore.
+    [ "$(grep -c zweig "$REPO/.git/info/exclude")" = 0 ]
 }
 
 @test "zg create keeps using a .worktrees symlink to a directory" {
@@ -183,6 +218,8 @@ make_repo() {
     [ -d "$ZWEIG_WORKTREE_DIR/foo" ]
     [ ! -e "$REPO/.worktrees/foo" ]
     [ ! -e "$REPO/.zweig" ]
+    # That directory is the user's to ignore.
+    [ "$(grep -c zweig "$REPO/.git/info/exclude")" = 0 ]
 }
 
 # Physical path, so macOS /var -> /private/var symlinks don't cause mismatches.

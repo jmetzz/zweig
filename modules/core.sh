@@ -106,8 +106,11 @@ zg_core_create() {
     fi
   fi
 
-  # Friendly guidance if Git rejected (e.g., branch already exists)
-  if git show-ref --verify --quiet "refs/heads/$wtree"; then
+  # Friendly guidance if Git rejected (e.g., branch already exists). The
+  # directory didn't exist before, so if it does now, git failed after adding it.
+  if zg_helpers_worktree_exists "$wtree"; then
+    echo "⚠️ Worktree '$wtree' was created, but git reported an error (a failing post-checkout hook?). Local files such as .env were not copied into it." >&2
+  elif git show-ref --verify --quiet "refs/heads/$wtree"; then
     echo "⚠️ Local branch '$wtree' already exists. Use: zg create from $wtree"
   elif git show-ref --verify --quiet "refs/remotes/origin/$wtree"; then
     echo "⚠️ Remote branch 'origin/$wtree' already exists. Use: zg create from $wtree"

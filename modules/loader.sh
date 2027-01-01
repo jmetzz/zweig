@@ -102,7 +102,7 @@ zg__control_root() {
 _zg_wt_dir_explicit=0
 [[ -z "${ZWEIG_WORKTREE_DIR:-}" ]] || _zg_wt_dir_explicit=1
 _zg_root_rc=0
-_zg_state_dir=""   # <control repo>/.zweig, set only when the default dir is in it
+_zg_wt_dir_default=0   # 1: using the built-in .zweig/worktrees (read by helpers.sh)
 _zg_control_root="$(zg__control_root)" || _zg_root_rc=$?
 if ((_zg_wt_dir_explicit)); then
   : # explicit override wins
@@ -112,8 +112,8 @@ elif ((_zg_root_rc == 0)); then
   if [[ -d "$_zg_control_root/.worktrees" ]]; then
     ZWEIG_WORKTREE_DIR="$_zg_control_root/.worktrees"
   else
-    _zg_state_dir="$_zg_control_root/.zweig"
-    ZWEIG_WORKTREE_DIR="$_zg_state_dir/worktrees"
+    _zg_wt_dir_default=1
+    ZWEIG_WORKTREE_DIR="$_zg_control_root/.zweig/worktrees"
   fi
 else
   ZWEIG_WORKTREE_DIR="$HOME/.worktrees"

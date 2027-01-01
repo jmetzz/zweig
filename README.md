@@ -58,7 +58,7 @@ The result is the same whether you're in the main checkout or a linked worktree.
 | `<repo-root>/.worktrees` (earlier default) | Same as above. | Same as above, and you have to add it to your `.gitignore` yourself. |
 | Outside the repo, e.g. `ZWEIG_WORKTREE_DIR=~/worktrees/my-repo` | Safe from `git clean`. Editors don't scan it. Can be on another disk. | Agents may need extra permission to write there. Exported in your shell rc file, it applies to every repo, so worktrees with the same name clash; set it per project instead (e.g. with [direnv](https://direnv.net)). |
 
-With the default, zg creates `.zweig/.gitignore` containing `*`. It makes Git ignore everything in `.zweig`, including that file, so there is nothing to commit and your own `.gitignore` doesn't change.
+With the default, zg adds `/.zweig/` to the repo's `.git/info/exclude`, a local ignore list. There is nothing to commit, your own `.gitignore` doesn't change, and `git clean -fdx` (with a single `-f`) keeps both the worktrees and the ignore rule.
 
 ## 📥 Install
 
