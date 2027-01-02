@@ -3374,6 +3374,12 @@ STUB
     [[ "$output" == *"ZWEIG_COPY_ON_CREATE"* ]]
 }
 
+@test "zg help lists the worktree locations in order of precedence" {
+    run "$ZG" help
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"ZWEIG_WORKTREE_DIR "*"<repo-root>/.worktrees "*"<repo-root>/.zweig/worktrees "* ]]
+}
+
 @test "zg create never copies local files through a symlink on the branch" {
     make_repo
     mkdir "$TEST_ROOT/outside"
