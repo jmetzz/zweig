@@ -701,6 +701,13 @@ Extensions:
   zg create from-pr <pr-id>         Create worktree pr-<id>-<branch> from GitHub PR (requires gh);
                                      see Worktree Core Lifecycle above.
 
+Where new worktrees are created (the first that applies):
+  ZWEIG_WORKTREE_DIR                Environment variable with the directory to use.
+  <repo-root>/.worktrees            Used if it already exists (the earlier default); nothing in it
+                                     is ever moved.
+  <repo-root>/.zweig/worktrees      The default. Only this one is ignored by Git automatically
+                                     (through .git/info/exclude).
+
 Local files copied into new worktrees (create, create from, create from-pr, rebuild):
   .worktreeinclude                  File at the main checkout's root with .gitignore-style patterns,
                                      one per line. Files that match a pattern and are also
